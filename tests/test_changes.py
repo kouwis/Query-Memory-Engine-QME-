@@ -297,3 +297,18 @@ def test_rows_without_a_date(world):
             assert same(answer.rows) == same(world.engine.source.run(sql)[0]), (sql, answer.came_from)
             world.engine.quiet_work()
         assert answer.came_from == "memory", answer.why
+
+
+def test_half_a_summary_is_finished(by_triggers):
+    """There is a summary with two of the months. A hard question about all of them: a quiet moment reads the others."""
+    engine = by_triggers.engine
+    engine.memory.rows("DELETE FROM notebook")
+    for summary in engine.memory.summaries():
+        engine.memory.drop(summary.id)
+    engine.settings.times_faster = 0
+    engine.ask("SELECT shop, SUM(amount), COUNT(*) FROM s1 WHERE d >= '2026-03-01' AND d < '2026-05-01' GROUP BY shop")
+    sql = "SELECT shop, SUM(amount) / COUNT(*) FROM s1 GROUP BY shop"
+    assert engine.ask(sql).came_from == "table"
+    engine.quiet_work()
+    answer = engine.ask(sql)
+    assert answer.came_from == "memory" and same(answer.rows) == same(engine.source.run(sql)[0])

@@ -338,6 +338,7 @@ class HardQuestions:
         jobs = [self._job_for(cover, sql) for cover in covers if cover.missing]
         alone = engine.time_of(sql, "hard")
         if alone is None:
+            self._leave_for_later(jobs)
             raise NotForMemory("first time: a quiet moment will make a summary")
 
         # is it as fast as asking the table? PostgreSQL tells us the work, earlier questions tell us how long it takes
@@ -347,9 +348,7 @@ class HardQuestions:
             work, rows = work + cost, rows + found
         predicted = work * (engine.pace or 1e-5) + rows * 1.2e-5 + 0.1
         if predicted > engine.budget.limit(alone):
-            for job in jobs:
-                if job["summary"] is not None:
-                    self.memory.read_later(job["summary"], job["months"])
+            self._leave_for_later(jobs)
             raise NotForMemory(f"a quiet moment will make the summary ({predicted:.1f} s)")
 
         for job in jobs:
@@ -357,6 +356,12 @@ class HardQuestions:
         if came_from == "both" or any(cover.found for cover in covers):
             return "both"
         return "table"
+
+    def _leave_for_later(self, jobs):
+        """A summary that only misses some months gets them in a quiet moment. The others are wishes already."""
+        for job in jobs:
+            if job["summary"] is not None:
+                self.memory.read_later(job["summary"], job["months"])
 
     def _job_for(self, cover, sql):
         """What has to be read for this block? {"info", "dims", "measures", "months", "spans", "days", "summary"}."""
