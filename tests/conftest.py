@@ -30,8 +30,12 @@ def shop():
     return where
 
 
-@pytest.fixture
-def can_follow():
-    with psycopg.connect(ADMIN_DSN) as db:
-        if db.execute("SHOW wal_level").fetchone()[0] != "logical":
-            pytest.skip("wal_level is not logical, so PostgreSQL cannot tell us about changes")
+@pytest.fixture(params=["log", "triggers"])
+def way(request):
+    """The two ways to follow the changes."""
+    if request.param == "log":
+        with psycopg.connect(ADMIN_DSN) as db:
+            level, version = db.execute("SELECT current_setting('wal_level'), current_setting('server_version_num')::int").fetchone()
+        if level != "logical" and version < 190000:
+            pytest.skip("wal_level is not logical, so the log of PostgreSQL cannot tell us about changes")
+    return request.param

@@ -121,11 +121,8 @@ def main():
         sys.exit(__doc__)
     admin_dsn, rows = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 5_000_000
     make_data(admin_dsn, rows)
-    with psycopg.connect(admin_dsn) as db:
-        follow = db.execute("SHOW wal_level").fetchone()[0] == "logical"
-
     with qme.connect(make_conninfo(admin_dsn, dbname=DATABASE), tables={"sales": "sale_date"},
-                     memory_file="qme_demo.duckdb", memory_mb=6, follow_changes=follow) as db:     # small, to see it fill up
+                     memory_file="qme_demo.duckdb", memory_mb=6, follow_changes=True) as db:     # small, to see it fill up
         db.show(wait=False)
         try:
             while True:
@@ -137,8 +134,7 @@ def main():
                 time.sleep(4)           # a quiet moment: QME makes the summaries for the hard questions
         except KeyboardInterrupt:
             pass
-        if follow:
-            db.stop_following()         # PostgreSQL would keep its list of changes for us
+        db.stop_following()             # or PostgreSQL would keep the list of changes for us
 
 
 if __name__ == "__main__":

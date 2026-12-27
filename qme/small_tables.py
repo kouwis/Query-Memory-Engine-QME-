@@ -11,6 +11,7 @@ class SmallTables:
     def __init__(self, engine):
         self.engine, self.memory, self.source = engine, engine.memory, engine.source
         self.copies = {}                # (schema, name) -> {"table": its name in DuckDB, "columns": ..., "mark": ...}
+        self.being_read = set()         # copies that are on their way
         self.lock = threading.Lock()
         self.number = 0
 
@@ -40,10 +41,13 @@ class SmallTables:
         path = temp_file()
         try:
             mark = self.source.file_mark(small.schema, small.name)
+            self.being_read.add(small.key)
             with self.source.reading() as db:
                 names = ", ".join(self.source.name(c) for c in columns)
                 db.to_file(f"SELECT {names} FROM {self.source.full_name(small.schema, small.name)}", path)
             with self.memory.lock:
+                if small.key not in self.being_read:    # it changed while we were reading it
+                    return
                 self.number += 1
                 table = f"small_{self.number}"
                 self.memory.db.execute(f"CREATE TEMP TABLE {table} AS SELECT * FROM {self.memory.csv(kinds)}", [path])
@@ -78,6 +82,7 @@ class SmallTables:
 
     def forget(self, names):
         """These tables changed. None: all of them."""
+        self.being_read = set() if names is None else self.being_read - names
         for key in list(self.copies):
             if names is None or key in names:
                 copy = self.copies.pop(key)

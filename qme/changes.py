@@ -1,6 +1,7 @@
 """The data changed. Add what was added and take away what was deleted, without reading the table again.
 
-PostgreSQL keeps a list of every change for us (logical replication). Before each answer we read that list:
+There is a list of every change, and before each answer we read it. PostgreSQL's own log can be that list
+(list_from_log.py). When it is not allowed to, small triggers write the list (list_from_triggers.py):
 
     a new sale of 100 in Cairo      -> the summary "sales by city" gets +100 for Cairo
     a deleted sale of 40 in Giza    -> it gets -40 for Giza
@@ -8,6 +9,8 @@ PostgreSQL keeps a list of every change for us (logical replication). Before eac
 import time
 
 from . import measures as M
+from .list_from_log import ListFromLog
+from .list_from_triggers import ListFromTriggers
 from .memory import NO_DATE_SQL, month_start, turned
 from .postgres import SQL_TYPES
 from .tables import TOO_MANY_KEYS
@@ -16,6 +19,7 @@ from .tables import TOO_MANY_KEYS
 class Changes:
     def __init__(self, engine):
         self.engine, self.memory, self.source = engine, engine.memory, engine.source
+        self.list = None                # where we read the changes
         self.running = []               # reads that are going on right now
         self.following = False
         self.last_change = None         # when we saw a change the last time
@@ -23,17 +27,46 @@ class Changes:
         self.passed_by = 0              # questions that did not wait for the list
 
     def begin(self, follow):
-        """follow: does the user want it? Then PostgreSQL has to write down every change of our tables."""
+        """follow: True, "log" or "triggers". True takes the log, and the triggers when the log cannot be used."""
         if follow:
-            self.source.prepare_to_follow(list(self.engine.tables.values()))
+            infos, ways = list(self.engine.tables.values()), self.ways()
+            names = list(ways) if follow is True else [follow]
+            reasons = {name: ways[name].why_not(infos) for name in names}
+            works = [name for name in names if reasons[name] is None]
+            if not works:
+                raise RuntimeError("cannot follow the changes: " + "; ".join(f"{n}: {reasons[n]}" for n in names))
+            self.list = ways.pop(works[0])
+            self.stop(ways)                         # an earlier session may have used the other way
+            self._marks(infos, tries=20)
         self.following = bool(follow)
+
+    def ways(self):
+        return {"log": ListFromLog(self.source), "triggers": ListFromTriggers(self.source)}
+
+    def left_behind(self):
+        """Is there still a list from an earlier session? It grows, and nobody reads it."""
+        return any(way.exists() for way in self.ways().values())
+
+    def stop(self, ways=None):
+        for way in (ways or self.ways()).values():
+            if way.exists():
+                way.drop()
+
+    def _marks(self, infos, tries=1):
+        """{table: its mark}. A table that is new, or was made again, gets what it needs to be followed."""
+        marks = self.source.marks(infos, self.list.READY)
+        new = [info for info in infos if not self.list.is_ready(marks[info.key][1])]
+        if new:
+            self.list.prepare(new, tries)
+            marks = self.source.marks(infos, self.list.READY)
+        return {table: ":".join(mark) for table, mark in marks.items()}
 
     def too_many_waiting(self, seconds_alone):
         """A big load came in, and reading all of it would keep this question waiting. Then the table answers, and a
         quiet moment reads the changes. When no quiet moment comes, the fourth question does it."""
         if not self.following:
             return False
-        predicted = self.source.waiting_mb() * self.seconds_per_mb
+        predicted = self.list.waiting_mb() * self.seconds_per_mb
         if predicted <= max(1.0, 0.5 * (seconds_alone or 0)) or self.passed_by >= 3:
             return False
         self.passed_by += 1
@@ -45,7 +78,7 @@ class Changes:
         if not self.following:
             self._throw_away_old()
             return
-        start, waiting = time.perf_counter(), self.source.waiting_mb()
+        start, waiting = time.perf_counter(), self.list.waiting_mb()
         self._apply()
         self.passed_by = 0
         if waiting > 5:
@@ -54,9 +87,8 @@ class Changes:
 
     def _apply(self):
         infos = list(self.engine.tables.values())
-        alive, marks = self.source.marks(infos)
-        place = self.place()
-        if not alive or place is None:
+        marks, place = self._marks(infos), self.place()
+        if place is None:
             self._start_again()
             return
         known = dict(self.memory.rows("SELECT tbl, mark FROM state"))
@@ -64,14 +96,14 @@ class Changes:
             if known.get(info.key) != marks[info.key]:      # new to us, or emptied, or its columns changed
                 self._register(info, marks[info.key])
 
-        got = self.source.changes(infos, place)
-        if got is None:                                     # a very big load
+        got = self.list.read(infos, place)
+        if got is None:                                     # a very big load, or it is not our list any more
             self._start_again()
             return
-        self.engine.small.forget(self.source.others_changed)
+        self.engine.small.forget(self.list.others_changed)
         found, last, forget = got
         if last == place:
-            self.source.nothing_new()
+            self.list.nothing_new()
             return
 
         self.last_change = time.time()
@@ -81,17 +113,17 @@ class Changes:
                 self._drop_table(table)
             for table in forget:                            # it was emptied: begin again with this table
                 self._register(self.engine.table_by_key(table), known.get(table))
-            self.memory.rows("UPDATE log_place SET last = ?", [last])
+            self.memory.rows("UPDATE list_place SET last = ?", [last])
             self.memory.db.execute("COMMIT")
         except BaseException:
             self.memory.db.execute("ROLLBACK")
             raise
         # only now: if the program dies before this line, nothing is counted twice
-        self.source.forget_changes()
+        self.list.forget()
 
     def place(self):
         """How far we have read the list of changes."""
-        found = self.memory.rows("SELECT last FROM log_place")
+        found = self.memory.rows("SELECT last FROM list_place")
         return found[0][0] if found else None
 
     def _add(self, found, last):
@@ -144,7 +176,7 @@ class Changes:
             now = joined.rows_now(db, self.source, keys)
 
         # changes that came after `last`, but that are already in the rows we just read
-        got = self.source.changes([joined.detail, joined.head], last, only_look=True)
+        got = self.list.read([joined.detail, joined.head], last, only_look=True)
         if got is None or got[2]:
             return False
         extra = [c for c in got[0] if self.source.already_seen(c, moment)]
@@ -236,7 +268,7 @@ class Changes:
             moment = db.seen()
             rows = db.rows(sql, turned([[str(month)] + group for month, group in groups]))
 
-        got = self.source.changes(list(self.engine.tables.values()), self.place(), only_look=True)
+        got = self.list.read(list(self.engine.tables.values()), self.place(), only_look=True)
         mine = {part.key for part in info.parts}
         if got is None or got[2]:
             return None
@@ -248,13 +280,13 @@ class Changes:
     def _start_again(self):
         infos = list(self.engine.tables.values())
         self.engine.small.forget(None)
-        self.source.start_log()
+        place = self.list.start()
         known = {table for (table,) in self.memory.rows("SELECT tbl FROM state")}
         for table in known | {info.key for info in infos}:
             self._drop_table(table)
-        self.memory.rows("DELETE FROM log_place")
-        self.memory.rows("INSERT INTO log_place VALUES (0)")
-        _, marks = self.source.marks(infos)
+        self.memory.rows("DELETE FROM list_place")
+        self.memory.rows("INSERT INTO list_place VALUES (?)", [place])
+        marks = self._marks(infos)
         for info in infos:
             self._register(info, marks[info.key])
 

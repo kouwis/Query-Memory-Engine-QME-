@@ -45,6 +45,10 @@ class HardQuestions:
         reading = self.take_apart(sql, tree)
         self._refuse_when_table_is_faster(sql)
         small = [s for block in reading.blocks for s in block.small]
+        if engine.changes.following:
+            new = engine.changes.list.watch(reading.others | {s.key for s in small})
+            with self.memory.lock:
+                engine.small.forget(new)
         for _ in range(6):
             files = []
             try:
@@ -66,7 +70,7 @@ class HardQuestions:
                     continue
                 rows, columns, seen = self.source.run_with(reading.sql, shipped)
                 # PostgreSQL read the small tables a moment later than the memory. Did one of them change in between?
-                if engine.changes.following and reading.others & self.source.changed_since(place, seen):
+                if engine.changes.following and reading.others & engine.changes.list.changed_since(place, seen):
                     continue
                 return rows, columns, came_from, used
             finally:

@@ -3,16 +3,13 @@ import json
 import re
 import time
 from contextlib import contextmanager
-from datetime import date
-from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
+from .errors import Busy
 from .tables import TableInfo
-
-TOO_MANY_CHANGES = 200_000      # after a big load it is faster to read the table again
 
 # Small looks happen while the memory is locked. If a TRUNCATE waits for one of our reads, and that read waits for the
 # memory, everybody would wait forever. So a look gives up after 2 seconds, and that question goes to the table.
@@ -24,18 +21,11 @@ KINDS = {"int2": "int", "int4": "int", "int8": "int", "numeric": "decimal", "tex
 # our kind of column -> the type we use in SQL
 SQL_TYPES = {"text": "text", "int": "bigint", "date": "date", "decimal": "numeric"}
 
-# one column in the list of changes looks like   name[type]:value
-PIECE = re.compile(r"""("(?:[^"]|"")+"|\w+)\[.*?\]:('(?:[^']|'')*'|\S+)|new-tuple:""")
-
 
 class PostgresSource:
     def __init__(self, dsn):
         self.dsn = dsn
         self._looks = None                      # one open connection for the small, frequent looks
-        self._slot = None                       # the name of our list of changes
-        self._place = None                      # how far we have read that list
-        self._seconds_to_look, self._moved_at = 0.0, 0.0
-        self.others_changed = set()             # tables QME does not follow, but that changed
 
     # ---------- questions
     def run(self, sql):
@@ -275,120 +265,48 @@ class PostgresSource:
             db.execute("SET LOCAL work_mem = '64MB'")
             yield Reading(db)
 
-    # ---------- the list of changes that PostgreSQL keeps for us (a replication slot)
-    @property
-    def slot(self):
-        if self._slot is None:
-            self._slot = "qme_" + re.sub(r"[^a-z0-9_]", "_", self.database_name().lower())[:50]
-        return self._slot
+    # ---------- following the changes, see list_from_log.py and list_from_triggers.py
+    @contextmanager
+    def changing(self, wait_ms=2000):
+        """A transaction that may change something. When a table is busy for longer than wait_ms, it gives up."""
+        with psycopg.connect(self.dsn, options=f"-c lock_timeout={wait_ms}") as db:
+            yield db
 
-    def why_not_follow(self):
-        """None when the database is able to tell us what changed."""
-        if self.look("SHOW wal_level")[0][0] != "logical":
-            return "wal_level is not 'logical'. Run ALTER SYSTEM SET wal_level = 'logical' and restart PostgreSQL"
-        return None
+    def when_free(self, work, tries=20):
+        """work(db) changes a table, and has to wait until nobody writes into it. While we wait, new writers wait behind
+        us, so we wait a third of a second at most, let them pass, and try again."""
+        for left in range(tries - 1, -1, -1):
+            try:
+                with self.changing(wait_ms=300) as db:
+                    return work(db)
+            except psycopg.errors.LockNotAvailable:
+                if not left:
+                    raise Busy("somebody is writing into the tables for a long time. Try again later") from None
+                time.sleep(0.2)
 
-    def prepare_to_follow(self, infos):
-        """PostgreSQL must write the old values of a changed row into its log, not only the key of the row."""
-        for info in infos:
-            identity = self.look("SELECT relreplident FROM pg_class WHERE oid = %s::regclass", [self.table(info)])[0][0]
-            if identity not in ("f", b"f"):
-                with psycopg.connect(self.dsn) as db:
-                    db.execute(f"ALTER TABLE {self.table(info)} REPLICA IDENTITY FULL")
+    def why_not_ordinary(self, table):
+        """Views and tables with parts: a change is written down under another name. None: it is an ordinary table."""
+        found = self.look("""SELECT c.relkind::text, EXISTS (SELECT 1 FROM pg_inherits WHERE c.oid IN (inhrelid, inhparent))
+                             FROM pg_class c WHERE c.oid = to_regclass(%s)""", [table])
+        if not found or found[0][0] != "r":
+            return f"{table} is not an ordinary table"
+        return f"{table} is a part of another table, or has parts" if found[0][1] else None
 
-    def log_exists(self):
-        """Does PostgreSQL still keep a list of changes for us, from an earlier session?"""
-        return bool(self.look("SELECT 1 FROM pg_replication_slots WHERE slot_name = %s", [self.slot]))
+    def run_alone(self, sql):
+        """For VACUUM, which does not want to be inside a transaction."""
+        with psycopg.connect(self.dsn, autocommit=True, options=SMALL_LOOK) as db:
+            db.execute(sql)
 
-    def start_log(self):
-        """A new, empty list of changes."""
-        self.drop_log()
-        self.look("SELECT pg_create_logical_replication_slot(%s, 'test_decoding')", [self.slot])
-
-    def drop_log(self):
-        self.look("""SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots
-                     WHERE slot_name = %s AND database = current_database()""", [self.slot])
-
-    def marks(self, infos):
-        """(is the list still there?, {table: a mark that changes when the table is emptied, rebuilt or gets a column})."""
-        rows = self.look("""
-            SELECT (SELECT wal_status FROM pg_replication_slots WHERE slot_name = %s),
-                   ARRAY(SELECT COALESCE(pg_relation_filenode(to_regclass(t))::text, '') || ':' ||
-                         COALESCE((SELECT md5(string_agg(a.attname || a.atttypid || a.attnotnull, ',' ORDER BY a.attnum))
-                                   FROM pg_attribute a WHERE a.attrelid = to_regclass(t) AND a.attnum > 0), '')
-                         FROM unnest(%s::text[]) WITH ORDINALITY AS u(t, i) ORDER BY i)""",
-                         [self.slot, [self.table(info) for info in infos]])
-        status, marks = rows[0]
-        alive = status not in (None, "lost")
-        return alive, {info.key: mark for info, mark in zip(infos, marks)}
-
-    def changes(self, infos, last, only_look=False):
-        """Everything that was committed after `last`: (changes, new last, tables to forget).
-
-        None: too many changes. PostgreSQL keeps the list until forget_changes().
-        """
-        start = time.perf_counter()
-        until = self.look("SELECT pg_current_wal_flush_lsn()::text")[0][0]
-        lines = self.look("""
-            SELECT (lsn - '0/0')::bigint, xid::text::bigint, data
-            FROM pg_logical_slot_peek_changes(%s, %s::pg_lsn, %s)""", [self.slot, until, TOO_MANY_CHANGES])
-        if len(lines) >= TOO_MANY_CHANGES:
-            return None
-
-        by_name = {self._name_in_log(info): info for info in infos}
-        found, forget, others = [], set(), set()
-        transaction = []                                # the lines since the last BEGIN
-        for number, writer, text in lines:
-            if text.startswith("BEGIN"):
-                transaction = []
-            elif text.startswith("COMMIT"):
-                if number > last:                       # the older ones are in the memory already
-                    for info, by, line in transaction:
-                        found += self._read_line(info, by, line)
-                    last = number
-            elif text.startswith("table "):
-                name, _, rest = text[len("table "):].partition(": ")
-                if name in by_name and rest.startswith("TRUNCATE"):
-                    forget.add(by_name[name].key)
-                elif name in by_name:
-                    transaction.append((by_name[name], writer, rest))
-                elif "TRUNCATE" in rest:                # one line may name several tables
-                    forget |= {info.key for n, info in by_name.items() if n in name}
-                    others |= {self._schema_and_name(n) for n in name.split(",")}
-                else:
-                    others.add(self._schema_and_name(name))
-        if not only_look:
-            self._place, self.others_changed = until, others
-            self._seconds_to_look = time.perf_counter() - start
-        return found, last, forget
-
-    def changed_since(self, last, seen):
-        """{(schema, table)} that changed after `last`, and that somebody at the moment `seen` could already see."""
-        out = set()
-        lines = self.look("""SELECT (lsn - '0/0')::bigint, xid::text::bigint, data
-                             FROM pg_logical_slot_peek_changes(%s, NULL, %s)""", [self.slot, TOO_MANY_CHANGES])
-        for number, writer, text in lines:
-            if number > last and text.startswith("table ") and self.already_seen({"writer": writer}, seen):
-                name = text[len("table "):].partition(": ")[0]
-                out.add(self._schema_and_name(name))
-        return out
-
-    def waiting_mb(self):
-        """About how much was written since we read the list the last time."""
-        found = self.look("""SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) / 1e6
-                             FROM pg_replication_slots WHERE slot_name = %s""", [self.slot])
-        return float(found[0][0] or 0) if found else 0.0
-
-    def nothing_new(self):
-        """There were no changes, but looking took a while: PostgreSQL starts at an old place in its log. Move it."""
-        if self._seconds_to_look > 0.03 and time.time() - self._moved_at > 20:
-            self._moved_at = time.time()
-            self.forget_changes()
-
-    def forget_changes(self):
-        """Tell PostgreSQL that we have everything up to here."""
-        if self._place is not None:
-            self.look("SELECT pg_replication_slot_advance(%s, %s)", [self.slot, self._place])
+    def marks(self, infos, ready="''"):
+        """{table: (a mark that changes when the table is emptied, rebuilt or gets a column, is it ready?)}.
+        ready: SQL that tells if the changes of the table t are written down."""
+        rows = self.look(f"""
+            SELECT COALESCE(pg_relation_filenode(to_regclass(t))::text, '') || ':' ||
+                   COALESCE((SELECT md5(string_agg(a.attname || a.atttypid || a.attnotnull, ',' ORDER BY a.attnum))
+                             FROM pg_attribute a WHERE a.attrelid = to_regclass(t) AND a.attnum > 0), ''),
+                   COALESCE({ready}, '')
+            FROM unnest(%s::text[]) WITH ORDINALITY AS u(t, i) ORDER BY i""", [[self.table(info) for info in infos]])
+        return {info.key: row for info, row in zip(infos, rows)}
 
     @staticmethod
     def already_seen(change, seen):
@@ -404,50 +322,6 @@ class PostgresSource:
         if number < low:
             return True
         return number < high and str(number) not in running.split(",")
-
-    # ---------- taking one line of the list apart
-    @staticmethod
-    def _schema_and_name(text):
-        return tuple(text.strip().replace('"', "").split(".", 1))
-
-    def _name_in_log(self, info):
-        """The list writes simple names without "" and all others with them."""
-        simple = re.compile(r"[a-z_][a-z0-9_$]*")
-        return ".".join(n if simple.fullmatch(n) else self.name(n) for n in (info.schema, info.name))
-
-    def _read_line(self, info, writer, text):
-        """'INSERT: id[integer]:5 ...' -> [change]. An UPDATE is two changes: the old row leaves, the new one comes."""
-        action, rest = text.split(":", 1)
-        old, new = {}, {}
-        row = new
-        if action == "UPDATE" and rest.startswith(" old-key:"):
-            row, rest = old, rest[len(" old-key:"):]
-        for piece in PIECE.finditer(rest):
-            name, value = piece.groups()
-            if name is None:                            # the word new-tuple: the new values start here
-                row = new
-                continue
-            if name[0] == '"':
-                name = name[1:-1].replace('""', '"')
-            if value == "unchanged-toast-datum":        # a long text that did not change
-                row[name] = old.get(name)
-            elif value != "null" and name in info.kinds:
-                row[name] = self._value(info.kinds[name], value)
-
-        def change(sign, values):
-            return {"table": info.key, "sign": sign, "row": values, "writer": writer}
-        if action == "INSERT":
-            return [change(+1, new)]
-        if action == "DELETE":
-            return [change(-1, new)]
-        return [change(-1, old), change(+1, new)]
-
-    @staticmethod
-    def _value(kind, value):
-        if value[0] == "'":
-            value = value[1:-1].replace("''", "'")
-        convert = {"int": int, "decimal": Decimal, "date": date.fromisoformat}.get(kind, str)
-        return convert(value)
 
 
 class Reading:
