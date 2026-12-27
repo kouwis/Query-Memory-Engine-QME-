@@ -8,6 +8,7 @@ import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, urlparse
 
 from .pages import Pages
@@ -40,6 +41,11 @@ class Dashboard:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = os.name != "nt"       # the same port again after a restart. On Windows it would mean: share it
+
+    def server_bind(self):
+        """Without the step of HTTPServer that looks up the name of this computer: on some Macs it takes half a minute."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def open_server(port):

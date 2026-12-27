@@ -52,6 +52,8 @@ class Engine:
         for table, date_column in tables.items():
             info = source.table_info(table, date_column)
             self.tables[info.name] = info
+        if self.settings.memory_mb is None:
+            self.settings.memory_mb = max(200, 0.3 * source.size_mb(self.tables.values()))
         self.memory = Memory(self.settings.memory_file, source.zone())
         self.joined_tables = {}         # two big tables that some question joined, see tables.py
         self._catalog = {}              # (schema, name) -> the columns and the key of any table
@@ -105,11 +107,15 @@ class Engine:
             raise RuntimeError("the dashboard is off. Use qme.connect(..., dashboard=True)")
         webbrowser.open(self.url)
 
-    def close(self):
-        """Stop the dashboard and the background work, and close the connections."""
+    def close(self, wait_seconds=30):
+        """Stop the dashboard and the background work, and close the connections.
+        Questions that other threads have asked get their answer first."""
         if self._closed:
             return
         self._closed = True
+        end = time.time() + wait_seconds
+        while self.asking and time.time() < end:
+            time.sleep(0.05)
         atexit.unregister(self.close)
         if self.dashboard:
             self.dashboard.stop()
@@ -133,6 +139,8 @@ class Engine:
         tree = only_select(sql)
         answer, temps = None, []
         with self._counter_lock:
+            if self._closed:
+                raise RuntimeError("QME is closed. Connect again with qme.connect()")
             self.asking += 1
         self.history.begin(sql, tree, who)
         try:

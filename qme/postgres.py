@@ -170,6 +170,11 @@ class PostgresSource:
             out[column] = max(1, int(number))
         return out
 
+    def size_mb(self, infos):
+        """How much disk these tables take."""
+        names = [self.table(info) for info in infos]
+        return float(self.look("SELECT SUM(pg_total_relation_size(name)) / 1e6 FROM unnest(%s::regclass[]) name", [names])[0][0])
+
     def row_estimate(self, info):
         """About how many rows, without reading the table. Joined tables have as many rows as there are lines."""
         return self.look("SELECT reltuples::bigint FROM pg_class WHERE oid = %s::regclass", [self.table(info.parts[0])])[0][0]

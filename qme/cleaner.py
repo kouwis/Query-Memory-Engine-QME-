@@ -3,6 +3,8 @@
 A summary is useful when it is used often, when it saves many seconds, and when it is small:
 
     score = how often it was used * the seconds it saves / its size
+
+A new summary was not used yet. It counts as used once, and saves what the question without it took.
 """
 import time
 
@@ -21,8 +23,19 @@ class Cleaner:
             uses = summary.uses * self.memory.fade(summary.last_used, self.settings.max_age_days)
             lines.append({"summary": summary, "mb": size, "uses": uses, "saves": summary.saved_seconds,
                           "days_idle": (time.time() - summary.last_used) / 86400,
-                          "score": uses * summary.saved_seconds / size})
+                          "score": max(uses, 1) * self._saves(summary) / size})
         return sorted(lines, key=lambda line: line["score"])
+
+    def _saves(self, summary):
+        if summary.saved_seconds:
+            return summary.saved_seconds
+        info = self.engine.table_by_key(summary.table)
+        return self.memory.usual_time(summary.table, self.engine.all_days(info)) if info else 0
+
+    def has_room(self, mb, seconds, planned_mb):
+        """Can a new summary stay, or would the cleaner take it away again at once? planned_mb: other new ones."""
+        better = sum(line["mb"] for line in self.report() if line["score"] >= seconds / mb)
+        return better + planned_mb + mb <= self.settings.clean_to * self.settings.memory_mb
 
     def clean(self):
         """Returns [(summary, reason)] for everything that left."""
@@ -42,6 +55,7 @@ class Cleaner:
                     if total <= self.settings.clean_to * limit:
                         break
                     self._remove(line["summary"], f"the least useful when the memory was at {total / limit:.0%}", gone)
+                    self.engine.hard.wishes.was_removed(line["summary"], line["mb"])
                     total -= line["mb"]
 
             if gone and self.settings.names_leave_with_column:

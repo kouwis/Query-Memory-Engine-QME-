@@ -114,13 +114,14 @@ class Memory:
     def type_of(info, dim):
         return M.duckdb_type(info.kinds[dim], info.scales.get(dim, 0))
 
-    def new_summary(self, info, dims, measures, temp=False, whole=False):
-        """An empty summary. temp: only for the questions of this moment. whole: its rows are not kept by month."""
+    def new_summary(self, info, dims, measures, temp=False, whole=False, will_save=0):
+        """An empty summary. temp: only for the questions of this moment. whole: its rows are not kept by month.
+        will_save: how many seconds we think it will save."""
         with self.lock:
             number = self.rows("SELECT nextval('ids')")[0][0]
             now = time.time()
-            self.rows("INSERT INTO summaries VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, ?)",
-                      [number, info.key, json.dumps(dims), json.dumps(measures), temp, whole, now, now])
+            self.rows("INSERT INTO summaries VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+                      [number, info.key, json.dumps(dims), json.dumps(measures), temp, whole, now, will_save, now])
             columns = ", ".join(f"{quote(name)} {type_}" for name, type_ in self.columns_of(info, dims, measures))
             self.db.execute(f"CREATE TABLE s_{number} ({columns})")
             return self.summary(number)
@@ -146,8 +147,11 @@ class Memory:
 
     def size_mb(self, summary):
         """DuckDB packs its columns well: we measured about 15 bytes for a row."""
-        bytes_per_row = 4 + 1.5 * len(summary.dims) + 3 * len(summary.measures)
-        return self.size_rows(summary) * bytes_per_row / 1e6
+        return self.guess_mb(self.size_rows(summary), summary.dims, summary.measures)
+
+    @staticmethod
+    def guess_mb(rows, dims, measures):
+        return rows * (4 + 1.5 * len(dims) + 3 * len(measures)) / 1e6
 
     # ---------- the notebook
     def months_of(self, number):
@@ -501,7 +505,7 @@ class Memory:
         for number in numbers:
             summary = self.summary(number)
             uses = 1 + summary.uses * self.fade(summary.last_used, days)
-            if summary.saved_seconds == 0:
+            if summary.uses == 0 or summary.saved_seconds == 0:       # until now it was only a guess
                 saved = saved_seconds
             else:
                 saved = (summary.saved_seconds + saved_seconds) / 2

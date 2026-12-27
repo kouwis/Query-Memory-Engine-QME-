@@ -1,4 +1,7 @@
 """Is every answer the same as the one of PostgreSQL, and do the answers soon come from the memory?"""
+import threading
+import time
+
 import psycopg
 import pytest
 from helpers import fresh, same
@@ -87,3 +90,40 @@ def test_cleaner(shop):
         before = len(db.memory.summaries())
         gone = db.cleaner.clean()
         assert gone and len(db.memory.summaries()) == before - len(gone)
+
+
+def test_small_memory(shop):
+    """There is not enough room for everything. QME keeps the best and does not make the same summary again and again."""
+    with qme.connect(shop, {"sales": "sale_date"}, memory_file=fresh("qme_small.duckdb"), dashboard=False, background=False,
+                     times_faster=0, memory_mb=0.3, guess=False) as db:
+        for _ in range(6):
+            for sql in HARD:
+                db.ask(sql)
+            while db.quiet_work():
+                pass
+        removed = [name for name, in db.memory.rows("SELECT name FROM removed")]
+        assert len(removed) == len(set(removed))
+        assert sum(line["mb"] for line in db.cleaner.report()) <= 0.3
+
+
+def test_memory_grows_with_the_tables(shop):
+    with qme.connect(shop, {"sales": "sale_date"}, memory_file=fresh("qme_size.duckdb"), dashboard=False) as db:
+        assert db.settings.memory_mb == 200             # the tables are small
+        db.settings.memory_mb = None
+        assert db.source.size_mb(db.tables.values()) > 10
+
+
+def test_closed(shop):
+    """Questions that are running get their answer, new ones a clear message."""
+    db = qme.connect(shop, {"sales": "sale_date"}, memory_file=fresh("qme_closed.duckdb"), dashboard=False)
+    answers = []
+    slow = "SELECT COUNT(*), SUM(a.amount) FROM sales a JOIN generate_series(1, 12) g ON true WHERE a.status = 'done'"
+    thread = threading.Thread(target=lambda: answers.append(db.ask(slow)))
+    thread.start()
+    while not db.asking:
+        time.sleep(0.01)
+    db.close()
+    thread.join()
+    assert answers[0].rows[0][0] == 1_200_000
+    with pytest.raises(RuntimeError, match="closed"):
+        db.ask("SELECT COUNT(*) FROM sales")
