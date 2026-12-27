@@ -23,7 +23,9 @@ def cleaned(rows):
 
 
 def check(db, postgres, sql):
+    postgres.execute(sql)                   # the first reading from the disk is slow, and it should count for nobody
     answer = db.ask(sql)
+
     start = time.perf_counter()
     right = postgres.execute(sql).fetchall()
     seconds = time.perf_counter() - start
