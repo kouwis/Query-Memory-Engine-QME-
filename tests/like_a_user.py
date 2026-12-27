@@ -43,6 +43,8 @@ def leave_alone(db, most=3 * 3600):
         elif calm is None:
             calm = time.time()
         elif time.time() - calm > 8:
+            if db.last_problem:
+                print(f"  A PROBLEM IN THE BACKGROUND: {db.last_problem!r}")
             return calm - start
         time.sleep(0.5)
     print("  THE BACKGROUND WORK DID NOT END")
@@ -62,6 +64,10 @@ def photos(url, name):
             page.wait_for_timeout(2500)
             page.screenshot(path=str(OUT / f"{name}_{tab}.png"), full_page=tab != "dictionary")
             print(f"  dashboard, {tab}: {page.inner_text('h1')}")
+        took = page.evaluate("""async () => { const times = []; for (let i = 0; i < 20; i++) {
+            const start = performance.now(); await (await fetch('api/live?after=0')).json(); times.push(performance.now() - start); }
+            return times.sort((a, b) => a - b)[10]; }""")
+        print(f"  the page asks QME, and has the answer after {took:.0f} ms")
         browser.close()
     print(f"  dashboard problems: {problems}")
 
