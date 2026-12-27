@@ -1,0 +1,93 @@
+"""The dashboard shows what really happened, only for this computer, and it closes with the session."""
+import json
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+from helpers import ROOT, fresh
+
+import qme
+
+TABLES = {"sales": "sale_date"}
+
+
+def get(url, **headers):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=5) as answer:
+        body = answer.read()
+        return json.loads(body) if "json" in answer.headers["Content-Type"] else body.decode()
+
+
+def post(url, values, **headers):
+    request = urllib.request.Request(url, json.dumps(values).encode(), headers, method="POST")
+    with urllib.request.urlopen(request, timeout=5) as answer:
+        return json.loads(answer.read())
+
+
+@pytest.fixture
+def db(shop):
+    with qme.connect(shop, TABLES, port=7801, memory_file=fresh("qme_dashboard.duckdb"), background=False,
+                     least_extra_seconds=5) as db:
+        yield db
+
+
+def test_pages(db):
+    db.ask("SELECT c15 AS city, SUM(amount) AS sales FROM sales GROUP BY c15", who="agent 1")
+    db.ask("SELECT c15 AS city, SUM(amount) AS sales FROM sales GROUP BY c15", who="agent 2")
+    assert "Query Memory Engine" in get(db.url)
+    live = get(f"{db.url}/api/live")
+    assert [q["came_from"] for q in live["done"]] == ["table", "memory"]
+    assert live["done"][1]["title"] == "sales by city"
+    assert get(f"{db.url}/api/live?after={live['done'][0]['id']}")["done"][0]["who"] == "agent 2"
+    question = get(f"{db.url}/api/question?id={live['done'][0]['id']}")
+    assert question["sql"].startswith("SELECT c15") and question["plan"]["bars"][0]["kind"] == "asked"
+
+    summary = get(f"{db.url}/api/memory")["summaries"][0]
+    assert summary["rows"] > 0 and summary["tables"] == ["sales"]
+    post(f"{db.url}/api/forget", {"id": summary["id"]}, **{"X-QME": "1"})
+    after = get(f"{db.url}/api/memory")
+    assert after["summaries"] == [] and after["removed"][0]["reason"] == "you removed it"
+
+    post(f"{db.url}/api/meaning", {"table": "sales", "column": "c15", "meaning": "town"}, **{"X-QME": "1"})
+    lines = get(f"{db.url}/api/dictionary")["tables"][0]["lines"]
+    assert {line["column"]: line["means"] for line in lines}["c15"] == "town"
+
+
+def test_strangers_get_nothing(db):
+    for request in (lambda: get(f"{db.url}/api/live", Host="somewhere.else"), lambda: post(f"{db.url}/api/forget", {"id": 1})):
+        with pytest.raises(urllib.error.HTTPError) as problem:
+            request()
+        assert problem.value.code == 403
+    assert db.dashboard.server.server_address[0] == "127.0.0.1"
+
+
+def test_port_is_taken(shop):
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 7821))
+        other.listen()
+        with qme.connect(shop, TABLES, port=7821, memory_file=fresh("qme_port.duckdb"), background=False) as db:
+            assert db.url == "http://localhost:7822"
+
+
+def test_closes_with_the_session(shop):
+    db = qme.connect(shop, TABLES, port=7841, memory_file=fresh("qme_close.duckdb"))
+    url = db.url
+    assert get(f"{url}/api/live")["done"] == []
+    db.close()
+    db.close()                                          # twice is fine
+    with pytest.raises(urllib.error.URLError):
+        get(f"{url}/api/live")
+
+
+def test_closes_when_python_ends(shop):
+    """Nobody calls close(): the program just ends."""
+    code = f"import qme; db = qme.connect({shop!r}, {TABLES!r}, port=7861, memory_file={fresh('qme_end.duckdb')!r}); print(db.url)"
+    start = time.time()
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "http://localhost:7861" in done.stdout and not done.stderr, done.stderr
+    assert time.time() - start < 20
+    with pytest.raises(urllib.error.URLError):
+        get("http://localhost:7861/")

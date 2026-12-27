@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QME</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="icon.svg" width="23" height="23" alt="">Query Memory Engine</div>
+  <nav aria-label="Pages">
+    <a href="#live">Live</a>
+    <a href="#memory">Memory</a>
+    <a href="#questions">Questions</a>
+    <a href="#dictionary">Dictionary</a>
+  </nav>
+  <div id="database"></div>
+</header>
+<p id="ended" role="status" hidden>The session has ended, so QME stopped. When you start it again, this page comes back by itself.</p>
+<main id="page"></main>
+</body>
+</html>

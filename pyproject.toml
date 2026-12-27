@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qme-engine"
+description = "QME, the Query Memory Engine for PostgreSQL: it remembers small summaries of the questions people ask, and answers the next ones from there."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "qme/dashboard/static/fonts/LICENSE.txt"]
+authors = [{ name = "Mahmoud Kouwis" }]
+keywords = ["postgresql", "duckdb", "sql", "analytics", "ai-agents", "materialized-views"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Database",
+]
+dependencies = ["duckdb>=2.0", "psycopg[binary]>=3.2", "sqlglot>=30", "tzdata; platform_system == 'Windows'"]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+agents = ["mcp>=2.0"]
+dev = ["pytest", "ruff"]
+
+[project.urls]
+Homepage = "https://github.com/kouwis/Query-Memory-Engine-QME-"
+
+[tool.setuptools.dynamic]
+version = { attr = "qme.version.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["qme*"]
+
+[tool.setuptools.package-data]
+"qme.dashboard" = ["static/*", "static/fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests", "benchmarks"]
+
+[tool.ruff]
+line-length = 130
+lint.select = ["E", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"benchmarks/*" = ["E501", "E402", "I"]
+"tests/*" = ["E501", "E402", "I"]
+"examples/*" = ["E501"]

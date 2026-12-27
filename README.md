@@ -1,0 +1,245 @@
+# QME: Query Memory Engine for PostgreSQL
+
+QME stands in front of PostgreSQL and remembers small summaries of the questions people ask. The next question that needs the same numbers is answered from the memory, in milliseconds, without reading the big table again.
+
+Your data stays in PostgreSQL. QME only keeps summaries, in a small DuckDB file.
+
+[Install](#install) · [Use it](#use-it) · [How it works](#how-it-works) · [Results](#results) · [Limits](#limits)
+
+[![Watch the two-minute video](docs/video.png)](docs/qme.mp4)
+
+*Click the picture to watch the two-minute video.*
+
+## The idea
+
+An analyst asks for the sales of every city in 2026:
+
+```sql
+SELECT c15 AS city, SUM(amount) AS sales FROM sales WHERE sale_date >= '2026-01-01' GROUP BY c15
+```
+
+PostgreSQL reads millions of rows and answers. A normal cache would keep this one answer, and it would help only somebody who asks exactly the same thing again.
+
+QME keeps something more useful: the sales **by city and by day**. For 15 cities and two years that is about 11,000 rows, however many sales there are. Now all of these come from the memory:
+
+- the sales of every city in 2025, or in the last week
+- the sales per month, for Cairo only
+- the five best cities of this spring
+- the moving average of every city, or its share of all sales
+
+<img src="docs/how_it_works.gif" alt="The first question is answered by PostgreSQL, a summary is saved, and the next question is answered from the memory" width="560">
+
+When you let QME [follow the changes](#when-the-data-changes), new, changed and deleted rows are added to the summaries as they happen.
+
+## The dashboard
+
+QME opens a page at `http://localhost:7777` when you connect, and closes it when your session ends. Only your own computer can open it. These pictures show the demo with 20 million sales.
+
+**Live**: every question, where its answer came from, and how long PostgreSQL alone would have needed.
+
+![Live](docs/dashboard_live.png)
+
+**Memory**: what is stored, how big it is, how much time it saves, and what leaves first when the memory is full.
+
+![Memory](docs/dashboard_memory.png)
+
+**Questions**: what QME did with one question, step by step.
+
+![Questions](docs/dashboard_question.png)
+
+**Dictionary**: what the strange column names mean, learned from the queries. You can correct every line.
+
+![Dictionary](docs/dashboard_dictionary.png)
+
+## Install
+
+You need Python 3.10 or newer and a PostgreSQL that you can reach.
+
+```bash
+pip install git+https://github.com/kouwis/Query-Memory-Engine-QME-.git
+```
+
+## Use it
+
+```python
+import qme
+
+db = qme.connect(
+    "host=localhost dbname=shop user=postgres password=secret",
+    tables={"sales": "sale_date"},      # your big tables, each with its date column
+)
+
+answer = db.ask("SELECT c15 AS city, SUM(amount) AS sales FROM sales GROUP BY c15")
+
+answer.rows         # [('Cairo', Decimal('...')), ...]
+answer.columns      # ['city', 'sales']
+answer.came_from    # 'memory', 'table' or 'both'
+answer.seconds      # 0.03
+answer.why          # when it did not come from the memory: the reason, in words
+
+db.show()           # opens the dashboard in your browser
+db.close()          # the dashboard closes too
+```
+
+`with qme.connect(...) as db:` works too, and closes everything at the end.
+
+Name only the **big** tables in `tables`. Small tables that you join with them need nothing.
+
+### See it work in two minutes
+
+The demo makes its own database with 5 million made-up sales, opens the dashboard, and lets an engineer, an analyst and three agents ask questions:
+
+```bash
+git clone https://github.com/kouwis/Query-Memory-Engine-QME-.git
+cd Query-Memory-Engine-QME-
+pip install .
+python examples/demo.py "host=localhost user=postgres password=secret dbname=postgres"
+```
+
+### When the data changes
+
+QME can follow every change in PostgreSQL. This needs `wal_level = logical` in PostgreSQL (and a restart of it), and a user who owns the tables and may use replication. QME sets `REPLICA IDENTITY FULL` on your big tables, so that PostgreSQL also writes down the old values of a changed row:
+
+```python
+db = qme.connect(dsn, tables={"sales": "sale_date"}, follow_changes=True)
+```
+
+- **With `follow_changes=True`** every answer includes every change that was committed before you asked.
+- **Without it** QME does not see changes. It prints a warning when it starts, and it throws the memory away after 24 hours (`max_minutes_without_log`), so an answer can be up to a day old.
+
+> **Important:** while you follow changes, PostgreSQL keeps its log until QME has read it, also when QME is not running. If you stop using QME, call `db.stop_following()` once, or the disk of PostgreSQL fills up.
+
+### For AI agents
+
+Several agents can share one engine, one memory and one dictionary over MCP:
+
+```bash
+pip install "qme-engine[agents] @ git+https://github.com/kouwis/Query-Memory-Engine-QME-.git"
+```
+
+```python
+from qme import agents
+
+agents.serve(db)        # then connect your agent to http://127.0.0.1:8765/mcp
+```
+
+An agent gets three tools: `ask`, `tables`, and `columns`, which tells it what `c15` means.
+
+### Settings
+
+Pass any of them to `connect()`. The full list, with a line about each, is in [`qme/settings.py`](qme/settings.py).
+
+| Setting | Default | What it does |
+|---|---|---|
+| `memory_mb` | 200 | how big the memory may become |
+| `memory_file` | `qme_memory.duckdb` | where it is stored. It is still there after a restart |
+| `extra_time` | 0.20 | a question may take 20% longer, so that more is remembered |
+| `least_extra_seconds` | 0.2 | a quick question may always take this much longer |
+| `clean_at`, `clean_to` | 0.90, 0.70 | cleaning starts when the memory is 90% full and stops at 70% |
+| `max_age_days` | 7 | a summary that nobody used for 7 days leaves |
+| `times_faster` | 3 | a summary for a hard question is kept only if it is 3 times faster |
+| `port` | 7777 | the port of the dashboard. If it is taken, the next free one is used |
+| `dashboard` | `True` | `False`: no dashboard |
+
+The dictionary can also ask an AI what a column means, when the queries do not say it: `qme.connect(..., ai=qme.AI())`. It needs an `ANTHROPIC_API_KEY`, it is off by default, and it sees column names and questions but no values from your tables.
+
+## How it works
+
+1. **Read the question.** QME reads the SQL and finds out which columns it groups by, filters on and adds up.
+2. **Look in the memory.** If a summary has all of it, DuckDB answers. If only some months are missing, only those are read from PostgreSQL.
+3. **Otherwise PostgreSQL answers,** and QME decides what is worth keeping.
+
+What makes it work in practice:
+
+**Time budget.** QME may not slow anybody down just because it wants to remember more. Say a question takes 0.18 s, and its limit is 0.38 s. Adding the day to the summary takes 0.31 s, so it is added. Adding the product takes 0.82 s, so it is left out. The times come from a quick try on a 1% sample.
+
+**Column picker.** It counts which columns people ask for. If the city is asked for often, it is added when somebody asks about products, and the next question about cities is ready. After three wrong guesses in a row it stops guessing.
+
+**Shared reads.** Three agents ask three different questions about the same table at the same moment: QME reads the table once for all of them. If one of them asks for something heavy, it is separated, so that nobody waits for somebody else.
+
+**Hard questions.** For questions with joins, averages, `COUNT(DISTINCT ...)`, `CASE`, subqueries or window functions, QME replaces only the big table by its summary, and PostgreSQL does the rest. The summaries for them are made in the background, in quiet moments.
+
+**Cleaning.** Every summary has a score: how often it is used × the seconds it saves ÷ its size. When the memory is 90% full, the lowest scores leave until it is at 70%.
+
+**Dictionary.** Somebody writes `c15 AS city`, and QME remembers that `c15` is the city. Nobody has to describe the columns by hand.
+
+**In doubt, PostgreSQL answers.** When QME is not sure, or something goes wrong in the memory, the question goes to PostgreSQL as it is. QME only accepts `SELECT`, in a read-only transaction.
+
+## Results
+
+40 questions that people in companies really ask (which good customers stopped buying, sales against target, did the margin change because of the price or the quantity ...), on a made-up company with SAP-like tables: invoices, invoice lines, stock movements, customers and products. PostgreSQL 16, 2 CPU cores, 8 GB of RAM. Every answer was compared with the one of PostgreSQL.
+
+| Invoice lines | PostgreSQL alone | With QME | | Answered from memory | Wrong answers |
+|---:|---:|---:|---:|---:|---:|
+| 1 million | 6.5 s | 4.3 s | 1.5× | 14 of 40 | 0 |
+| 20 million | 146 s | 32 s | 4.6× | 32 of 40 | 0 |
+| 100 million | 987 s | 80 s | 12× | 34 of 40 | 0 |
+
+The times are for all 40 questions together. The first time a question is asked it takes a little longer than usual, and the summaries are made once in the background: 4 minutes for 20 million lines, 24 minutes for 100 million. After that they are only kept up to date. The memory took 15% of the space of the tables at 20 million lines.
+
+The rows for 1 and 20 million were measured with this package. The row for 100 million and the 17,000 answers below come from the version just before it.
+
+The slowest question, sales, invoices and customers per month, went from 96.7 s to 1.5 s on 100 million lines. The same question about another year, which nobody had asked before, went from 78.2 s to 1.5 s.
+
+In a second test the data of a smaller company never stood still: new, cancelled, moved and deleted invoices, emptied tables, restarts. More than 17,000 answers were compared with PostgreSQL, and none was wrong. The test is in [`tests/changing_company.py`](tests/changing_company.py).
+
+Measure it yourself:
+
+```bash
+export QME_ADMIN_DSN="host=localhost user=postgres password=secret dbname=postgres"
+python benchmarks/company_data.py 1_000_000
+python benchmarks/run.py
+```
+
+## Limits
+
+This is version 0.1. Try it on a copy of your data first.
+
+- PostgreSQL only. It was tested with version 16.
+- A big table needs a column of type `date`. Timestamp columns and partitioned tables are not supported yet.
+- Questions that show single rows, medians and percentiles always go to PostgreSQL.
+- Sums of `real`, `double precision`, and `numeric` columns without a size go to PostgreSQL too.
+- On small tables you will not notice a difference: PostgreSQL is already fast there.
+- The dashboard has no password. It only listens on your own computer, so do not put it on a network.
+
+## The code
+
+Start with [`qme/engine.py`](qme/engine.py) and its method `ask()`.
+
+| File | What it does |
+|---|---|
+| `engine.py` | takes a question, looks in the memory, goes to PostgreSQL for what is missing |
+| `simple_questions.py` | understands a question about one table |
+| `hard_questions/` | rewrites questions with joins, averages and subqueries |
+| `memory.py` | the summaries in DuckDB, and the notebook of the months each one has |
+| `changes.py` | adds new, changed and deleted rows to the summaries |
+| `time_budget.py`, `column_picker.py` | decide which extra columns are worth it |
+| `shared_reads.py` | one read for several questions |
+| `cleaner.py` | decides what leaves the memory |
+| `dictionary.py` | learns what the columns mean |
+| `postgres.py` | everything that talks to PostgreSQL |
+| `dashboard/` | the page at `localhost:7777` |
+
+Tests: `pip install -e ".[dev]"`, set `QME_ADMIN_DSN` as above, then `pytest`. Two longer tests change the data without a pause while questions are asked: `python tests/changing_company.py` and `python tests/stress.py`.
+
+## Made with
+
+[Python](https://www.python.org), [PostgreSQL](https://www.postgresql.org), [DuckDB](https://duckdb.org) for the memory, [sqlglot](https://github.com/tobymao/sqlglot) to read SQL, [psycopg](https://www.psycopg.org) to talk to PostgreSQL, and [MCP](https://modelcontextprotocol.io) for the agents. The dashboard is plain HTML, CSS and JavaScript with the [IBM Plex](https://github.com/IBM/plex) font, and Python's own web server.
+
+## Ideas that helped
+
+- Gupta, Mumick, Subrahmanian. *Maintaining Views Incrementally*. SIGMOD 1993
+- Dar, Franklin, Jónsson, Srivastava, Tan. *Semantic Data Caching and Replacement*. VLDB 1996
+- Kotidis, Roussopoulos. *DynaMat: A Dynamic View Management System for Data Warehouses*. SIGMOD 1999
+- van Renen et al. *Why TPC Is Not Enough: An Analysis of the Amazon Redshift Fleet*. PVLDB 2024
+- Liu et al. *Supporting Our AI Overlords: Redesigning Data Systems to be Agent-First*. CIDR 2026
+- Bindschaedler. *Semantic Caching for OLAP via LLM-Based Query Canonicalization*. arXiv 2602.19811, 2026
+
+Some of the 40 questions follow the projects [moreno287/sap-erp-analytics](https://github.com/moreno287/sap-erp-analytics) and [beingbrute/Sales-Margin-Plant-Cost-Analytics](https://github.com/beingbrute/Sales-Margin-Plant-Cost-Analytics) and the SAP Community.
+
+## Credits
+
+Idea and design: **Mahmoud Kouwis** ([@kouwis](https://github.com/kouwis)).
+The web page of the dashboard was made with Claude.
+
+License: [MIT](LICENSE)
