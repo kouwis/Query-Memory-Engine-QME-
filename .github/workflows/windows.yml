@@ -1,0 +1,21 @@
+name: Windows, like a user
+on:
+  push:
+    branches: [windows-test]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: What is this computer?
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, TotalVisibleMemorySize
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfLogicalProcessors
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          Get-Service postgres* | Format-Table Name, Status, StartType
+          Get-ChildItem env: | Where-Object Name -like "PG*" | Format-Table
+          python --version
+          Test-Path "C:\Program Files\Google\Chrome\Application\chrome.exe"
