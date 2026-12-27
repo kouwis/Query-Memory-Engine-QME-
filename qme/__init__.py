@@ -5,7 +5,7 @@
     db = qme.connect("dbname=shop user=postgres", tables={"sales": "sale_date"})
     answer = db.ask("SELECT city, SUM(amount) FROM sales GROUP BY city")
     print(answer.rows, answer.came_from)
-    db.show()           # opens the dashboard in the browser
+    db.show()           # opens the dashboard in the browser. A script waits here until you press Ctrl+C
     db.close()          # the dashboard closes too
 """
 from .ai import AI
@@ -43,7 +43,7 @@ def connect(dsn, tables, *, port=7777, dashboard=True, follow_changes=False, bac
         if dashboard:
             from .dashboard import Dashboard
             engine.dashboard = Dashboard(engine, port).start()
-            print(f"QME: the dashboard is at {engine.url}")
+            print(f"QME: the dashboard is at {engine.url} as long as this program runs", flush=True)
     except BaseException:
         engine.close()
         raise

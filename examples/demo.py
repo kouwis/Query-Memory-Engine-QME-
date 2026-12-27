@@ -126,7 +126,7 @@ def main():
 
     with qme.connect(make_conninfo(admin_dsn, dbname=DATABASE), tables={"sales": "sale_date"},
                      memory_file="qme_demo.duckdb", memory_mb=6, follow_changes=follow) as db:     # small, to see it fill up
-        db.show()
+        db.show(wait=False)
         try:
             while True:
                 together(db, random.sample(SIMPLE, 3))

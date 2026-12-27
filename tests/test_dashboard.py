@@ -82,6 +82,28 @@ def test_closes_with_the_session(shop):
         get(f"{url}/api/live")
 
 
+def test_show_waits_in_a_script(shop, tmp_path):
+    """The page must not disappear because the last line of the script was db.show()."""
+    script, memory = tmp_path / "script.py", str(fresh("qme_show.duckdb"))
+    script.write_text(f"""
+import _thread, sys, threading, urllib.request, webbrowser
+sys.path.insert(0, {str(ROOT)!r})
+import qme
+
+def look():
+    print("the page:", urllib.request.urlopen(db.url, timeout=5).status, flush=True)
+    _thread.interrupt_main()            # the same as Ctrl+C
+
+webbrowser.open = lambda url: threading.Timer(2, look).start()
+db = qme.connect({shop!r}, {TABLES!r}, port=7871, memory_file={memory!r})
+db.show()
+print("the next line")
+""", encoding="utf-8")
+    done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=60)
+    assert "the page: 200" in done.stdout and "the next line" in done.stdout, done.stdout + done.stderr
+    assert done.returncode == 0 and not done.stderr, done.stderr
+
+
 def test_closes_when_python_ends(shop):
     """Nobody calls close(): the program just ends."""
     code = f"import qme; db = qme.connect({shop!r}, {TABLES!r}, port=7861, memory_file={fresh('qme_end.duckdb')!r}); print(db.url)"

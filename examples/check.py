@@ -46,7 +46,7 @@ def main():
 
     with qme.connect(dsn, tables={table: date_column}, memory_file="qme_check.duckdb") as db:
         with psycopg.connect(dsn, autocommit=True) as postgres:
-            db.show()
+            db.show(wait=False)
             print("For example:  SELECT c15 AS city, SUM(amount) AS sales FROM sales WHERE sale_date >= '2026-01-01' GROUP BY c15")
             while True:
                 sql = input("\nSQL> ").strip().rstrip(";")

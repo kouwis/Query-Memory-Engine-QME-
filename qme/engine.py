@@ -8,6 +8,7 @@
 import atexit
 import json
 import re
+import sys
 import threading
 import time
 import webbrowser
@@ -101,11 +102,23 @@ class Engine:
     def url(self):
         return self.dashboard.url if self.dashboard else None
 
-    def show(self):
-        """Open the dashboard in the browser."""
+    def show(self, wait=None):
+        """Open the dashboard in the browser.
+
+        The dashboard closes when the program ends, so a script waits here until you press Ctrl+C, and then goes on
+        with its next line. A notebook or a console does not wait, it stays open by itself. wait=False: never wait."""
         if self.dashboard is None:
             raise RuntimeError("the dashboard is off. Use qme.connect(..., dashboard=True)")
         webbrowser.open(self.url)
+        if wait is None:
+            wait = not hasattr(sys, "ps1") and threading.current_thread() is threading.main_thread()
+        if wait:
+            print(f"QME: {self.url} stays open until you press Ctrl+C", flush=True)
+            try:
+                while not self._closed:
+                    time.sleep(0.2)
+            except KeyboardInterrupt:
+                print()
 
     def close(self, wait_seconds=30):
         """Stop the dashboard and the background work, and close the connections.

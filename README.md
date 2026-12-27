@@ -75,15 +75,17 @@ db = qme.connect(
 
 answer = db.ask("SELECT c15 AS city, SUM(amount) AS sales FROM sales GROUP BY c15")
 
-answer.rows         # [('Cairo', Decimal('...')), ...]
-answer.columns      # ['city', 'sales']
-answer.came_from    # 'memory', 'table' or 'both'
-answer.seconds      # 0.03
-answer.why          # when it did not come from the memory: the reason, in words
+print(answer.rows)          # [('Cairo', Decimal('...')), ...]
+print(answer.columns)       # ['city', 'sales']
+print(answer.came_from)     # 'memory', 'table' or 'both'
+print(answer.seconds)       # 0.03
+print(answer.why)           # when it did not come from the memory: the reason, in words
 
-db.show()           # opens the dashboard in your browser
+db.show()           # opens the dashboard in your browser. A script waits here until you press Ctrl+C
 db.close()          # questions that are still running get their answer first, then the dashboard closes too
 ```
+
+The dashboard lives inside your program and closes with it. That is why a script waits at `db.show()`. In a notebook it does not wait, and `db.show(wait=False)` never waits.
 
 `with qme.connect(...) as db:` works too, and closes everything at the end.
 
