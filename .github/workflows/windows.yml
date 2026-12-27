@@ -5,17 +5,57 @@ on:
 permissions:
   contents: read
 jobs:
-  look:
+  user:
+    name: ${{ matrix.lines }} lines, memory ${{ matrix.memory }}
     runs-on: windows-2025
-    timeout-minutes: 10
-    steps:
-      - name: What is this computer?
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {lines: "1_000_000", memory: default, tests: "yes"}
+          - {lines: "5_000_000", memory: default}
+    env:
+      QME_ADMIN_DSN: host=localhost user=postgres password=root dbname=postgres
+      PYTHONIOENCODING: utf-8
+      PYTHONUNBUFFERED: "1"
+    defaults:
+      run:
         shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: PostgreSQL, on the big disk
         run: |
-          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, TotalVisibleMemorySize
-          Get-CimInstance Win32_Processor | Format-List Name, NumberOfLogicalProcessors
-          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
-          Get-Service postgres* | Format-Table Name, Status, StartType
-          Get-ChildItem env: | Where-Object Name -like "PG*" | Format-Table
-          python --version
-          Test-Path "C:\Program Files\Google\Chrome\Application\chrome.exe"
+          Set-Content pw.txt "root" -NoNewline
+          & "$env:PGBIN\initdb.exe" -D D:\pgdata -U postgres -A scram-sha-256 --pwfile=pw.txt -E UTF8 | Select-Object -Last 3
+          Add-Content D:\pgdata\postgresql.conf "wal_level = logical`nshared_buffers = 4GB`nmax_wal_size = 8GB"
+          & "$env:PGBIN\pg_ctl.exe" -D D:\pgdata -l D:\pg.log -w start
+      - name: pip install, as the README says
+        run: |
+          python -m venv D:\user\venv
+          D:\user\venv\Scripts\pip install git+https://github.com/kouwis/Query-Memory-Engine-QME-.git
+          D:\user\venv\Scripts\pip install -q pytest playwright
+          Copy-Item -Recurse benchmarks, tests, examples D:\user\
+      - name: The tests of the project
+        if: matrix.tests
+        working-directory: D:\user
+        run: D:\user\venv\Scripts\python -m pytest -q tests
+      - name: The two examples
+        if: matrix.tests
+        continue-on-error: true
+        working-directory: D:\user
+        run: |
+          (Get-Content examples\quickstart.py) -replace 'host=localhost dbname=shop user=postgres', 'host=localhost dbname=qme_demo user=postgres password=root' | Set-Content quick.py
+          D:\user\venv\Scripts\python tests\press_ctrl_c.py 60 examples\demo.py "$env:QME_ADMIN_DSN" 2_000_000
+          "" | D:\user\venv\Scripts\python quick.py
+      - name: The data
+        working-directory: D:\user
+        run: D:\user\venv\Scripts\python benchmarks\company_data.py ${{ matrix.lines }}
+      - name: Like a user
+        working-directory: D:\user
+        run: D:\user\venv\Scripts\python tests\like_a_user.py qme_company ${{ matrix.memory }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.lines }}-${{ matrix.memory }}
+          path: D:\user\windows_results
