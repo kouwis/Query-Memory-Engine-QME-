@@ -59,6 +59,10 @@ You need Python 3.11 or newer and a PostgreSQL that you can reach.
 pip install git+https://github.com/kouwis/Query-Memory-Engine-QME-.git
 ```
 
+Without git: `pip install https://github.com/kouwis/Query-Memory-Engine-QME-/archive/refs/heads/main.zip`
+
+It was tested on Windows, on Linux, and on Macs with an Intel and with an Apple chip.
+
 ## Use it
 
 ```python
@@ -71,15 +75,17 @@ db = qme.connect(
 
 answer = db.ask("SELECT c15 AS city, SUM(amount) AS sales FROM sales GROUP BY c15")
 
-answer.rows         # [('Cairo', Decimal('...')), ...]
-answer.columns      # ['city', 'sales']
-answer.came_from    # 'memory', 'table' or 'both'
-answer.seconds      # 0.03
-answer.why          # when it did not come from the memory: the reason, in words
+print(answer.rows)          # [('Cairo', Decimal('...')), ...]
+print(answer.columns)       # ['city', 'sales']
+print(answer.came_from)     # 'memory', 'table' or 'both'
+print(answer.seconds)       # 0.03
+print(answer.why)           # when it did not come from the memory: the reason, in words
 
-db.show()           # opens the dashboard in your browser
-db.close()          # the dashboard closes too
+db.show()           # opens the dashboard in your browser. A script waits here until you press Enter
+db.close()          # questions that are still running get their answer first, then the dashboard closes too
 ```
+
+The dashboard lives inside your program and closes with it. That is why a script waits at `db.show()`. Change your question and run the script again in the same terminal: the old run ends by itself, and the page that is already open shows the new one. In a notebook `show()` does not wait, and `db.show(wait=False)` never waits.
 
 `with qme.connect(...) as db:` works too, and closes everything at the end.
 
@@ -95,6 +101,8 @@ cd Query-Memory-Engine-QME-
 pip install .
 python examples/demo.py "host=localhost user=postgres password=secret dbname=postgres"
 ```
+
+On a Mac with [Postgres.app](https://postgresapp.com) there is no password: `"host=localhost dbname=postgres"`. The first time, Postgres.app asks if Python may connect. Click OK.
 
 ### Check the answers yourself
 
@@ -167,7 +175,7 @@ What makes it work in practice:
 
 **Hard questions.** For questions with joins, averages, `COUNT(DISTINCT ...)`, `CASE`, subqueries or window functions, QME replaces only the big table by its summary, and PostgreSQL does the rest. The summaries for them are made in the background, in quiet moments.
 
-**Cleaning.** Every summary has a score: how often it is used × the seconds it saves ÷ its size. When the memory is 90% full, the lowest scores leave until it is at 70%.
+**Cleaning.** Every summary has a score: how often it is used × the seconds it saves ÷ its size. When the memory is 90% full, the lowest scores leave until it is at 70%. A new summary counts as used once, so it gets a chance, and a summary that would not fit is not made at all.
 
 **Dictionary.** Somebody writes `c15 AS city`, and QME remembers that `c15` is the city. Nobody has to describe the columns by hand.
 
@@ -185,9 +193,19 @@ What makes it work in practice:
 
 The times are for all 40 questions together. The first time a question is asked it takes a little longer than usual, and the summaries are made once in the background: 4 minutes for 20 million lines, 24 minutes for 100 million. After that they are only kept up to date. The memory took 15% of the space of the tables at 20 million lines.
 
-The rows for 1 and 20 million were measured with this package. The row for 100 million and the 17,000 answers below come from the version just before it.
+This table and the 17,000 answers below were measured with the versions just before this one.
 
 The slowest question, sales, invoices and customers per month, went from 96.7 s to 1.5 s on 100 million lines. The same question about another year, which nobody had asked before, went from 78.2 s to 1.5 s.
+
+**On Windows and on a Mac.** The same 40 questions with version 0.1 as it is here, installed with `pip` on the computers of GitHub Actions, with the dashboard open and `follow_changes=True`:
+
+| Computer | Invoice lines | PostgreSQL alone | With QME | | Answered from memory | Wrong answers |
+|---|---:|---:|---:|---:|---:|---:|
+| Windows Server 2025, PostgreSQL 17 | 1 million | 11.4 s | 7.0 s | 1.6× | 24 of 40 | 0 |
+| Windows Server 2025, PostgreSQL 17 | 5 million | 47.9 s | 15.3 s | 3.1× | 30 of 40 | 0 |
+| Mac with an Apple chip, PostgreSQL 17 | 1 million | 15.1 s | 5.1 s | 3.0× | 23 of 40 | 0 |
+| Mac with an Apple chip, PostgreSQL 19 | 1 million | 16.0 s | 7.5 s | 2.1× | 23 of 40 | 0 |
+| Mac with an Intel chip, PostgreSQL 17 | 1 million | 43.7 s | 15.1 s | 2.9× | 29 of 40 | 0 |
 
 In a second test the data of a smaller company never stood still: new, cancelled, moved and deleted invoices, emptied tables, restarts. More than 17,000 answers were compared with PostgreSQL, and none was wrong. The test is in [`tests/changing_company.py`](tests/changing_company.py).
 
@@ -203,7 +221,7 @@ python benchmarks/run.py
 
 This is version 0.1. Try it on a copy of your data first.
 
-- PostgreSQL only. It was tested with version 16.
+- PostgreSQL only. It was tested with versions 16, 17 and 19.
 - A big table needs a column of type `date`. Timestamp columns and partitioned tables are not supported yet.
 - Questions that show single rows, medians and percentiles always go to PostgreSQL.
 - Sums of `real`, `double precision`, and `numeric` columns without a size go to PostgreSQL too.

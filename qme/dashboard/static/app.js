@@ -71,11 +71,17 @@ async function draw(always = false) {
   if (scrolled) page.querySelector(".list")?.scrollTo(0, scrolled);
 }
 
-async function forever() {
+// A browser slows down the timers of a page that you are not looking at, but not those of a worker.
+// So a page in the background also notices soon that QME was started again.
+let looking = false;
+const clock = new Worker("clock.js");
+clock.onmessage = async () => {
+  if (looking) return;
+  looking = true;
   await look();
-  setTimeout(forever, 1000);
-}
+  looking = false;
+};
 
 window.addEventListener("hashchange", () => { scrollTo(0, 0); draw(true); });
 window.addEventListener("resize", () => draw(true));
-document.fonts.ready.then(forever);
+document.fonts.ready.then(() => clock.postMessage("start"));
