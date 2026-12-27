@@ -53,7 +53,7 @@ QME opens a page at `http://localhost:7777` when you connect, and closes it when
 
 ## Install
 
-You need Python 3.10 or newer and a PostgreSQL that you can reach.
+You need Python 3.11 or newer and a PostgreSQL that you can reach.
 
 ```bash
 pip install git+https://github.com/kouwis/Query-Memory-Engine-QME-.git
@@ -94,6 +94,14 @@ git clone https://github.com/kouwis/Query-Memory-Engine-QME-.git
 cd Query-Memory-Engine-QME-
 pip install .
 python examples/demo.py "host=localhost user=postgres password=secret dbname=postgres"
+```
+
+### Check the answers yourself
+
+After the demo, type any question you like. It is asked to QME and to PostgreSQL, and the two answers are compared:
+
+```bash
+python examples/check.py "host=localhost user=postgres password=secret dbname=qme_demo"
 ```
 
 ### When the data changes

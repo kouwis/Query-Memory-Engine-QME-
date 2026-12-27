@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "qme-engine"
 description = "QME, the Query Memory Engine for PostgreSQL: it remembers small summaries of the questions people ask, and answers the next ones from there."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license-files = ["qme/dashboard/static/fonts/LICENSE.txt"]      # of the IBM Plex fonts
 authors = [{ name = "Mahmoud Kouwis" }]
 keywords = ["postgresql", "duckdb", "sql", "analytics", "ai-agents", "materialized-views"]
