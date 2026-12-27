@@ -26,10 +26,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: PostgreSQL, on the big disk
         run: |
-          Set-Content pw.txt "root" -NoNewline
-          & "$env:PGBIN\initdb.exe" -D D:\pgdata -U postgres -A scram-sha-256 --pwfile=pw.txt -E UTF8 | Select-Object -Last 3
-          Add-Content D:\pgdata\postgresql.conf "wal_level = logical`nshared_buffers = 4GB`nmax_wal_size = 8GB"
-          & "$env:PGBIN\pg_ctl.exe" -D D:\pgdata -l D:\pg.log -w start
+          mkdir D:\pg | Out-Null
+          icacls D:\pg /grant "Users:(OI)(CI)F" "Everyone:(OI)(CI)F" | Out-Null
+          Set-Content D:\pg\pw.txt "root" -NoNewline
+          & "$env:PGBIN\initdb.exe" -D D:\pg\data -U postgres -A scram-sha-256 --pwfile=D:\pg\pw.txt -E UTF8 | Select-Object -Last 3
+          Add-Content D:\pg\data\postgresql.conf "wal_level = logical`nshared_buffers = 4GB`nmax_wal_size = 8GB"
+          & "$env:PGBIN\pg_ctl.exe" -D D:\pg\data -l D:\pg\log.txt -w start
+          if ($LASTEXITCODE) { Get-Content D:\pg\log.txt; exit 1 }
       - name: pip install, as the README says
         run: |
           python -m venv D:\user\venv
