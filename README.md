@@ -82,7 +82,7 @@ answer.seconds      # 0.03
 answer.why          # when it did not come from the memory: the reason, in words
 
 db.show()           # opens the dashboard in your browser
-db.close()          # the dashboard closes too
+db.close()          # questions that are still running get their answer first, then the dashboard closes too
 ```
 
 `with qme.connect(...) as db:` works too, and closes everything at the end.
@@ -173,7 +173,7 @@ What makes it work in practice:
 
 **Hard questions.** For questions with joins, averages, `COUNT(DISTINCT ...)`, `CASE`, subqueries or window functions, QME replaces only the big table by its summary, and PostgreSQL does the rest. The summaries for them are made in the background, in quiet moments.
 
-**Cleaning.** Every summary has a score: how often it is used × the seconds it saves ÷ its size. When the memory is 90% full, the lowest scores leave until it is at 70%.
+**Cleaning.** Every summary has a score: how often it is used × the seconds it saves ÷ its size. When the memory is 90% full, the lowest scores leave until it is at 70%. A new summary counts as used once, so it gets a chance, and a summary that would not fit is not made at all.
 
 **Dictionary.** Somebody writes `c15 AS city`, and QME remembers that `c15` is the city. Nobody has to describe the columns by hand.
 
@@ -191,9 +191,19 @@ What makes it work in practice:
 
 The times are for all 40 questions together. The first time a question is asked it takes a little longer than usual, and the summaries are made once in the background: 4 minutes for 20 million lines, 24 minutes for 100 million. After that they are only kept up to date. The memory took 15% of the space of the tables at 20 million lines.
 
-These rows and the 17,000 answers below were measured with the versions just before this one.
+This table and the 17,000 answers below were measured with the versions just before this one.
 
 The slowest question, sales, invoices and customers per month, went from 96.7 s to 1.5 s on 100 million lines. The same question about another year, which nobody had asked before, went from 78.2 s to 1.5 s.
+
+**On Windows and on a Mac.** The same 40 questions with version 0.1 as it is here, installed with `pip` on the computers of GitHub Actions, with the dashboard open and `follow_changes=True`:
+
+| Computer | Invoice lines | PostgreSQL alone | With QME | | Answered from memory | Wrong answers |
+|---|---:|---:|---:|---:|---:|---:|
+| Windows Server 2025, PostgreSQL 17 | 1 million | 11.4 s | 7.0 s | 1.6× | 24 of 40 | 0 |
+| Windows Server 2025, PostgreSQL 17 | 5 million | 47.9 s | 15.3 s | 3.1× | 30 of 40 | 0 |
+| Mac with an Apple chip, PostgreSQL 17 | 1 million | 15.1 s | 5.1 s | 3.0× | 23 of 40 | 0 |
+| Mac with an Apple chip, PostgreSQL 19 | 1 million | 16.0 s | 7.5 s | 2.1× | 23 of 40 | 0 |
+| Mac with an Intel chip, PostgreSQL 17 | 1 million | 43.7 s | 15.1 s | 2.9× | 29 of 40 | 0 |
 
 In a second test the data of a smaller company never stood still: new, cancelled, moved and deleted invoices, emptied tables, restarts. More than 17,000 answers were compared with PostgreSQL, and none was wrong. The test is in [`tests/changing_company.py`](tests/changing_company.py).
 
