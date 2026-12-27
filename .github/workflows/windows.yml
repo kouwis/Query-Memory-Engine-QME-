@@ -1,7 +1,6 @@
 name: Windows, like a user
 on:
-  push:
-    branches: [windows-test]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

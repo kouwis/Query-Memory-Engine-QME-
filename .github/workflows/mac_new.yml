@@ -1,0 +1,51 @@
+name: Mac with the newest PostgreSQL
+on:
+  push:
+    branches: [windows-test]
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: Mac, PostgreSQL 19, ${{ matrix.computer }}
+    runs-on: ${{ matrix.computer }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - name: Postgres.app, the newest
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu
+          curl -sSL -o pg.dmg https://github.com/PostgresApp/PostgresApp/releases/download/v3.0/Postgres-3.0-19.dmg
+          hdiutil attach pg.dmg -mountpoint /tmp/pgdmg -quiet && cp -R /tmp/pgdmg/Postgres.app /Applications/
+          BIN=/Applications/Postgres.app/Contents/Versions/19/bin
+          $BIN/initdb -D ~/pg -U "$USER" --encoding=UTF-8 --locale=en_US.UTF-8 | tail -1
+          $BIN/pg_ctl -D ~/pg -l ~/pg.log -w start
+          $BIN/psql -d postgres -c "SELECT version()"
+      - name: Install without git, and the demo
+        run: |
+          mkdir ~/qme-test && cd ~/qme-test
+          python3 -m venv venv && source venv/bin/activate
+          pip install https://github.com/kouwis/Query-Memory-Engine-QME-/archive/refs/heads/main.zip
+          curl -sSL -o qme.zip https://github.com/kouwis/Query-Memory-Engine-QME-/archive/refs/heads/main.zip && unzip -q qme.zip && ls
+          cp $GITHUB_WORKSPACE/tests/press_ctrl_c.py . 
+          python press_ctrl_c.py 120 Query-Memory-Engine-QME--main/examples/demo.py "host=localhost dbname=postgres"
+      - name: Changes, and the 40 questions
+        env:
+          QME_ADMIN_DSN: host=localhost dbname=postgres
+          PYTHONUNBUFFERED: "1"
+        run: |
+          BIN=/Applications/Postgres.app/Contents/Versions/19/bin
+          $BIN/psql -d postgres -c "ALTER SYSTEM SET wal_level = 'logical'" && $BIN/pg_ctl -D ~/pg -l ~/pg.log -w restart
+          cd ~/qme-test && source venv/bin/activate && pip install -q pytest playwright
+          cp -R $GITHUB_WORKSPACE/benchmarks $GITHUB_WORKSPACE/tests .
+          python -m pytest -q tests
+          python benchmarks/company_data.py 1_000_000 | tail -1
+          python tests/like_a_user.py qme_company default
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-pg19-${{ matrix.computer }}", path: ~/qme-test/windows_results}
