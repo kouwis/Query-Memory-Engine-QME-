@@ -81,11 +81,11 @@ print(answer.came_from)     # 'memory', 'table' or 'both'
 print(answer.seconds)       # 0.03
 print(answer.why)           # when it did not come from the memory: the reason, in words
 
-db.show()           # opens the dashboard in your browser. A script waits here until you press Ctrl+C
+db.show()           # opens the dashboard in your browser. A script waits here until you press Enter
 db.close()          # questions that are still running get their answer first, then the dashboard closes too
 ```
 
-The dashboard lives inside your program and closes with it. That is why a script waits at `db.show()`. In a notebook it does not wait, and `db.show(wait=False)` never waits.
+The dashboard lives inside your program and closes with it. That is why a script waits at `db.show()`. Change your question and run the script again in the same terminal: the old run ends by itself, and the page that is already open shows the new one. In a notebook `show()` does not wait, and `db.show(wait=False)` never waits.
 
 `with qme.connect(...) as db:` works too, and closes everything at the end.
 

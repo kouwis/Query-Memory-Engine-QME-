@@ -5,7 +5,7 @@
     db = qme.connect("dbname=shop user=postgres", tables={"sales": "sale_date"})
     answer = db.ask("SELECT city, SUM(amount) FROM sales GROUP BY city")
     print(answer.rows, answer.came_from)
-    db.show()           # opens the dashboard in the browser. A script waits here until you press Ctrl+C
+    db.show()           # opens the dashboard in the browser. A script waits here until you press Enter
     db.close()          # the dashboard closes too
 """
 from .ai import AI

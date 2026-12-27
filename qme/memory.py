@@ -84,9 +84,19 @@ class Summary:
         return f"s_{self.id}"
 
 
+def open_file(file):
+    try:
+        return duckdb.connect(file)
+    except duckdb.IOException as problem:
+        if "lock" in str(problem) or "another process" in str(problem):
+            raise RuntimeError(f"another program is using the memory {file}. Stop that one first, "
+                               "or give this one its own file: qme.connect(..., memory_file='other.duckdb')") from None
+        raise
+
+
 class Memory:
     def __init__(self, file, zone=None):
-        self.db = duckdb.connect(file)
+        self.db = open_file(file)
         self.lock = threading.RLock()       # only one thread at a time touches the memory
         self.zone = zone                    # the time zone of the database
         self.extra = {}                     # summary id -> small extra rows that came from changes

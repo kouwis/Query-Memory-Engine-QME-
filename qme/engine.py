@@ -28,6 +28,7 @@ from .simple_questions import only_select, read_question
 from .small_tables import SmallTables
 from .table_reader import TableReader
 from .tables import JoinedTables
+from .terminal import something_typed
 from .time_budget import Plan, TimeBudget
 
 
@@ -103,20 +104,23 @@ class Engine:
         return self.dashboard.url if self.dashboard else None
 
     def show(self, wait=None):
-        """Open the dashboard in the browser.
+        """Open the dashboard in the browser. If it is still open there from the last time, that page is used again.
 
-        The dashboard closes when the program ends, so a script waits here until you press Ctrl+C, and then goes on
-        with its next line. A notebook or a console does not wait, it stays open by itself. wait=False: never wait."""
+        The dashboard closes when the program ends, so a script waits here until you press Enter or run something else
+        in the same terminal, and then goes on with its next line. A notebook does not wait. wait=False: never wait."""
         if self.dashboard is None:
             raise RuntimeError("the dashboard is off. Use qme.connect(..., dashboard=True)")
-        webbrowser.open(self.url)
+        if self.dashboard.is_open():
+            print("QME: look at the page that is already open in your browser", flush=True)
+        else:
+            webbrowser.open(self.url)
         if wait is None:
             wait = not hasattr(sys, "ps1") and threading.current_thread() is threading.main_thread()
         if wait:
-            print(f"QME: {self.url} stays open until you press Ctrl+C", flush=True)
+            print("QME: the dashboard stays open until you press Enter, or run something else here", flush=True)
             try:
-                while not self._closed:
-                    time.sleep(0.2)
+                while not self._closed and not something_typed():
+                    time.sleep(0.1)
             except KeyboardInterrupt:
                 print()
 

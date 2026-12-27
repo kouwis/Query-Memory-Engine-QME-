@@ -6,6 +6,7 @@
 import json
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
@@ -29,8 +30,19 @@ class Dashboard:
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.1,), name="qme dashboard", daemon=True)
 
     def start(self):
+        self.started = time.time()
         self.thread.start()
         return self
+
+    def is_open(self):
+        """Is the page open in a browser? An open page asks for news every second, also while QME is not running.
+        So a page of the last run is heard soon after the start. We listen for two seconds."""
+        while True:
+            if time.time() - self.server.last_look < 2:
+                return True
+            if time.time() - self.started > 2:
+                return False
+            time.sleep(0.05)
 
     def stop(self):
         self.server.shutdown()
@@ -40,6 +52,7 @@ class Dashboard:
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    last_look = 0                               # when a page asked for news the last time
     allow_reuse_address = os.name != "nt"       # the same port again after a restart. On Windows it would mean: share it
 
     def server_bind(self):
@@ -66,6 +79,8 @@ class Handler(BaseHTTPRequestHandler):
         if address.path in FILES:
             path = FILES[address.path]
             return self.send_bytes(200, path.read_bytes(), TYPES.get(path.suffix, "application/octet-stream"))
+        if address.path == "/api/live":
+            self.server.last_look = time.time()
         values = {name: some[0] for name, some in parse_qs(address.query).items()}
         self.answer(self.server.pages.read.get(address.path), values)
 
