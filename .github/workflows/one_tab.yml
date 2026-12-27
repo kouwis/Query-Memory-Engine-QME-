@@ -1,4 +1,4 @@
-name: One tab
+name: Without a restart
 on:
   push:
     branches: [windows-test]
@@ -25,7 +25,7 @@ jobs:
           icacls D:\pg /grant "Users:(OI)(CI)F" "Everyone:(OI)(CI)F" | Out-Null
           Set-Content D:\pg\pw.txt "root" -NoNewline
           & "$env:PGBIN\initdb.exe" -D D:\pg\data -U postgres -A scram-sha-256 --pwfile=D:\pg\pw.txt -E UTF8 | Select-Object -Last 3
-          Add-Content D:\pg\data\postgresql.conf "wal_level = logical`nshared_buffers = 4GB`nmax_wal_size = 8GB"
+          Add-Content D:\pg\data\postgresql.conf "shared_buffers = 4GB`nmax_wal_size = 8GB"
           & "$env:PGBIN\pg_ctl.exe" -D D:\pg\data -l D:\pg\log.txt -w start
           if ($LASTEXITCODE) { Get-Content D:\pg\log.txt; exit 1 }
       - name: Install
@@ -36,14 +36,10 @@ jobs:
       - name: The tests
         working-directory: D:\user
         run: venv\Scripts\python -m pytest -q tests
-      - name: Run again in the same terminal
+      - name: The company that never stands still
         if: always()
         working-directory: D:\user
-        run: venv\Scripts\python tests\run_again_windows.py D:\user\venv\Scripts\python.exe D:\user\tests\his_script.py
-      - name: One tab in Chrome
-        if: always()
-        working-directory: D:\user
-        run: venv\Scripts\python tests\one_tab.py D:\user\venv\Scripts\python.exe D:\user\tests\his_script.py chrome
+        run: venv\Scripts\python tests\changing_company.py 6 77
   mac:
     runs-on: macos-15
     timeout-minutes: 30
@@ -66,14 +62,11 @@ jobs:
       - name: Install
         run: |
           BIN=/Applications/Postgres.app/Contents/Versions/19/bin
-          $BIN/psql -d postgres -c "ALTER SYSTEM SET wal_level = 'logical'" && $BIN/pg_ctl -D ~/pg -l ~/pg.log -w restart
+          $BIN/psql -d postgres -Atc "SHOW wal_level" -c "SELECT version()"
           mkdir ~/user && cp -R benchmarks tests examples ~/user/ && python3 -m venv ~/user/venv
           ~/user/venv/bin/pip install -q . pytest playwright
       - name: The tests
         run: cd ~/user && venv/bin/python -m pytest -q tests
-      - name: Run again in the same terminal
+      - name: The company that never stands still
         if: always()
-        run: cd ~/user && venv/bin/python tests/run_again_mac.py ~/user/venv/bin/python ~/user/tests/his_script.py
-      - name: One tab in Chrome
-        if: always()
-        run: cd ~/user && venv/bin/python tests/one_tab.py ~/user/venv/bin/python ~/user/tests/his_script.py chrome
+        run: cd ~/user && venv/bin/python tests/changing_company.py 6 77
