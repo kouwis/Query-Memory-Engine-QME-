@@ -228,9 +228,12 @@ The slowest question, sales, invoices and customers per month, went from 96.7 s 
 |---|---:|---:|---:|---:|---:|---:|
 | Windows Server 2025, PostgreSQL 17 | 1 million | 11.4 s | 7.0 s | 1.6× | 24 of 40 | 0 |
 | Windows Server 2025, PostgreSQL 17 | 5 million | 47.9 s | 15.3 s | 3.1× | 30 of 40 | 0 |
+| Windows Server 2025, PostgreSQL 17 | 100 million | 1,829 s | 172 s | 10.6× | 33 of 40 | 0 |
 | Mac with an Apple chip, PostgreSQL 17 | 1 million | 15.1 s | 5.1 s | 3.0× | 23 of 40 | 0 |
 | Mac with an Apple chip, PostgreSQL 19 | 1 million | 16.0 s | 7.5 s | 2.1× | 23 of 40 | 0 |
 | Mac with an Intel chip, PostgreSQL 17 | 1 million | 43.7 s | 15.1 s | 2.9× | 29 of 40 | 0 |
+
+The 100 million lines on Windows with other dates in the questions: 2,139 s and 115 s. After a day of new, changed and deleted rows: 1,929 s and 100 s. The first time, with an empty memory, the questions took 6% longer than without QME. Making the summaries took an hour in the background, and they fill 3.6 GB.
 
 In a second test the data of a smaller company never stood still: new, cancelled, moved and deleted invoices, emptied tables, restarts. More than 17,000 answers were compared with PostgreSQL, and none was wrong. The test is in [`tests/changing_company.py`](tests/changing_company.py).
 
