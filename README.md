@@ -241,5 +241,3 @@ Some of the 40 questions follow the projects [moreno287/sap-erp-analytics](https
 
 Idea and design: **Mahmoud Kouwis** ([@kouwis](https://github.com/kouwis)).
 The web page of the dashboard was made with Claude.
-
-License: [MIT](LICENSE)
