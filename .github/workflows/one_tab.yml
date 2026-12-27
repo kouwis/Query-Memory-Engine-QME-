@@ -1,0 +1,79 @@
+name: One tab
+on:
+  push:
+    branches: [windows-test]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      QME_ADMIN_DSN: host=localhost user=postgres password=root dbname=postgres
+      PYTHONIOENCODING: utf-8
+      PYTHONUNBUFFERED: "1"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: PostgreSQL, on the big disk
+        run: |
+          mkdir D:\pg | Out-Null
+          icacls D:\pg /grant "Users:(OI)(CI)F" "Everyone:(OI)(CI)F" | Out-Null
+          Set-Content D:\pg\pw.txt "root" -NoNewline
+          & "$env:PGBIN\initdb.exe" -D D:\pg\data -U postgres -A scram-sha-256 --pwfile=D:\pg\pw.txt -E UTF8 | Select-Object -Last 3
+          Add-Content D:\pg\data\postgresql.conf "wal_level = logical`nshared_buffers = 4GB`nmax_wal_size = 8GB"
+          & "$env:PGBIN\pg_ctl.exe" -D D:\pg\data -l D:\pg\log.txt -w start
+          if ($LASTEXITCODE) { Get-Content D:\pg\log.txt; exit 1 }
+      - name: Install
+        run: |
+          python -m venv D:\user\venv
+          D:\user\venv\Scripts\pip install -q . pytest playwright pywinpty
+          Copy-Item -Recurse benchmarks, tests, examples D:\user\
+      - name: The tests
+        working-directory: D:\user
+        run: venv\Scripts\python -m pytest -q tests
+      - name: Run again in the same terminal
+        if: always()
+        working-directory: D:\user
+        run: venv\Scripts\python tests\run_again_windows.py D:\user\venv\Scripts\python.exe D:\user\tests\his_script.py
+      - name: One tab in Chrome
+        if: always()
+        working-directory: D:\user
+        run: venv\Scripts\python tests\one_tab.py D:\user\venv\Scripts\python.exe D:\user\tests\his_script.py chrome
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      QME_ADMIN_DSN: host=localhost dbname=postgres
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - name: Postgres.app, the newest
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu
+          curl -sSL -o pg.dmg https://github.com/PostgresApp/PostgresApp/releases/download/v3.0/Postgres-3.0-19.dmg
+          hdiutil attach pg.dmg -mountpoint /tmp/pgdmg -quiet && cp -R /tmp/pgdmg/Postgres.app /Applications/
+          BIN=/Applications/Postgres.app/Contents/Versions/19/bin
+          $BIN/initdb -D ~/pg -U "$USER" --encoding=UTF-8 --locale=en_US.UTF-8 | tail -1
+          $BIN/pg_ctl -D ~/pg -l ~/pg.log -w start
+          $BIN/psql -d postgres -c "SELECT version()"
+      - name: Install
+        run: |
+          BIN=/Applications/Postgres.app/Contents/Versions/19/bin
+          $BIN/psql -d postgres -c "ALTER SYSTEM SET wal_level = 'logical'" && $BIN/pg_ctl -D ~/pg -l ~/pg.log -w restart
+          mkdir ~/user && cp -R benchmarks tests examples ~/user/ && python3 -m venv ~/user/venv
+          ~/user/venv/bin/pip install -q . pytest playwright
+      - name: The tests
+        run: cd ~/user && venv/bin/python -m pytest -q tests
+      - name: Run again in the same terminal
+        if: always()
+        run: cd ~/user && venv/bin/python tests/run_again_mac.py ~/user/venv/bin/python ~/user/tests/his_script.py
+      - name: One tab in Chrome
+        if: always()
+        run: cd ~/user && venv/bin/python tests/one_tab.py ~/user/venv/bin/python ~/user/tests/his_script.py chrome

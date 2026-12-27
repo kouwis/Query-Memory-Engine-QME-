@@ -1,7 +1,6 @@
 name: Mac with the newest PostgreSQL
 on:
-  push:
-    branches: [windows-test]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
