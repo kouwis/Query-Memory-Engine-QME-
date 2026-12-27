@@ -11,6 +11,7 @@
 from .ai import AI
 from .background import BackgroundWorker
 from .engine import Answer, Engine
+from .list_from_triggers import ListFromTriggers
 from .postgres import PostgresSource
 from .settings import Settings
 from .version import __version__
@@ -25,7 +26,7 @@ def connect(dsn, tables, *, port=7777, dashboard=True, follow_changes=False, bac
     tables          the big tables with their date columns: {"sales": "sale_date"}
     port            the dashboard is at http://localhost:7777. When the port is taken, the next free one is used
     dashboard       False: no dashboard
-    follow_changes  True: PostgreSQL tells QME about every change. It needs wal_level = 'logical'
+    follow_changes  True: every answer has all changes in it. PostgreSQL does not have to be restarted, see the README
     background      True: in quiet moments QME makes the summaries for hard questions, and cleans the memory
     ai              qme.AI(): it helps to understand cryptic column names
     settings        any setting of settings.py, for example memory_mb=1000
@@ -36,8 +37,12 @@ def connect(dsn, tables, *, port=7777, dashboard=True, follow_changes=False, bac
             hours = engine.settings.max_minutes_without_log / 60
             print(f"QME: changes in the data are not followed, so an answer may be up to {hours:g} hours old. "
                   f"Use follow_changes=True to change that.")
-            if engine.source.log_exists():
-                print("QME: PostgreSQL still keeps a list of changes for QME, and it grows. Call stop_following() to delete it.")
+            if engine.changes.left_behind():
+                print("QME: an earlier session followed the changes, and that list still grows. "
+                      "Call stop_following() to delete it.")
+        elif isinstance(engine.changes.list, ListFromTriggers):
+            print("QME: following every change with small triggers on your tables, without a restart of PostgreSQL. "
+                  "stop_following() removes them.")
         if background:
             engine.background = BackgroundWorker(engine).start()
         if dashboard:

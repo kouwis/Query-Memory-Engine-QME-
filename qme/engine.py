@@ -48,8 +48,6 @@ class Engine:
     def __init__(self, source, tables, settings=None, ai=None, follow_changes=False):
         """tables: {"sales": "sale_date"} means the table sales with its date column."""
         self.source, self.settings = source, settings or Settings()
-        if follow_changes and source.why_not_follow():
-            raise RuntimeError(f"cannot follow the changes: {source.why_not_follow()}")
         self.tables = {}
         for table, date_column in tables.items():
             info = source.table_info(table, date_column)
@@ -447,9 +445,9 @@ class Engine:
 
     # ---------- following the changes
     def stop_following(self):
-        """PostgreSQL keeps its list of changes until we read it. Call this when you will not use QME any more."""
+        """Remove everything that QME made in PostgreSQL to follow the changes. Call it when you will not use QME any more."""
         self.changes.following = False
-        self.source.drop_log()
+        self.changes.stop()
 
     # ---------- tables
     def table_by_key(self, key):

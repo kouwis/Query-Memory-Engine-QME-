@@ -114,16 +114,29 @@ python examples/check.py "host=localhost user=postgres password=secret dbname=qm
 
 ### When the data changes
 
-QME can follow every change in PostgreSQL. This needs `wal_level = logical` in PostgreSQL (and a restart of it), and a user who owns the tables and may use replication. QME sets `REPLICA IDENTITY FULL` on your big tables, so that PostgreSQL also writes down the old values of a changed row:
+Say so, and every answer includes every change that was committed before you asked:
 
 ```python
 db = qme.connect(dsn, tables={"sales": "sale_date"}, follow_changes=True)
 ```
 
-- **With `follow_changes=True`** every answer includes every change that was committed before you asked.
-- **Without it** QME does not see changes. It prints a warning when it starts, and it throws the memory away after 24 hours (`max_minutes_without_log`), so an answer can be up to a day old.
+**You do not have to restart PostgreSQL or change its settings.** QME looks at your server and picks one of two ways:
 
-> **Important:** while you follow changes, PostgreSQL keeps its log until QME has read it, also when QME is not running. If you stop using QME, call `db.stop_following()` once, or the disk of PostgreSQL fills up.
+| | When | What it does | What it costs |
+|---|---|---|---|
+| `"log"` | PostgreSQL 19, or an older one that already has `wal_level = logical` | reads the changes from PostgreSQL's own log | nothing for the people who write, but PostgreSQL keeps its log until QME has read it |
+| `"triggers"` | every other PostgreSQL from version 13 | small triggers write every change of your tables into the schema `qme_changes`. QME reads it there and deletes it | a new row takes 0.03 ms longer. A load of 10,000 to 100,000 rows at once takes twice as long, one of a million 5% longer |
+
+`follow_changes="log"` or `"triggers"` picks one yourself.
+
+- The user needs to own the tables, and for the triggers the right to make a schema: `GRANT CREATE ON DATABASE shop TO mahmoud`.
+- A small table that a question joins gets triggers too. They only write down that it changed.
+- Putting the triggers on a table waits until nobody writes into it, for a third of a second at most, and tries again.
+- Let one program follow a database at a time. A second one with its own memory file starts its list again and again, so the answers stay right, but both lose what they remember.
+
+When you stop using QME, call `db.stop_following()` once. It removes the triggers, the schema and the list. If you forget it, the list of the triggers stops at 256 MB and gets only a short line for every write after that. The log of PostgreSQL has no such limit: it grows until the disk is full.
+
+**Without `follow_changes`** QME does not see changes. It prints a warning when it starts, and it throws the memory away after 24 hours (`max_minutes_without_log`), so an answer can be up to a day old.
 
 ### For AI agents
 
@@ -239,6 +252,7 @@ Start with [`qme/engine.py`](qme/engine.py) and its method `ask()`.
 | `hard_questions/` | rewrites questions with joins, averages and subqueries |
 | `memory.py` | the summaries in DuckDB, and the notebook of the months each one has |
 | `changes.py` | adds new, changed and deleted rows to the summaries |
+| `list_from_log.py`, `list_from_triggers.py` | the two ways to hear about changes |
 | `time_budget.py`, `column_picker.py` | decide which extra columns are worth it |
 | `shared_reads.py` | one read for several questions |
 | `cleaner.py` | decides what leaves the memory |
