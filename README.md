@@ -59,6 +59,10 @@ You need Python 3.11 or newer and a PostgreSQL that you can reach.
 pip install git+https://github.com/kouwis/Query-Memory-Engine-QME-.git
 ```
 
+Without git: `pip install https://github.com/kouwis/Query-Memory-Engine-QME-/archive/refs/heads/main.zip`
+
+It was tested on Windows, on Linux, and on Macs with an Intel and with an Apple chip.
+
 ## Use it
 
 ```python
@@ -95,6 +99,8 @@ cd Query-Memory-Engine-QME-
 pip install .
 python examples/demo.py "host=localhost user=postgres password=secret dbname=postgres"
 ```
+
+On a Mac with [Postgres.app](https://postgresapp.com) there is no password: `"host=localhost dbname=postgres"`. The first time, Postgres.app asks if Python may connect. Click OK.
 
 ### Check the answers yourself
 
@@ -185,7 +191,7 @@ What makes it work in practice:
 
 The times are for all 40 questions together. The first time a question is asked it takes a little longer than usual, and the summaries are made once in the background: 4 minutes for 20 million lines, 24 minutes for 100 million. After that they are only kept up to date. The memory took 15% of the space of the tables at 20 million lines.
 
-The rows for 1 and 20 million were measured with this package. The row for 100 million and the 17,000 answers below come from the version just before it.
+These rows and the 17,000 answers below were measured with the versions just before this one.
 
 The slowest question, sales, invoices and customers per month, went from 96.7 s to 1.5 s on 100 million lines. The same question about another year, which nobody had asked before, went from 78.2 s to 1.5 s.
 
@@ -203,7 +209,7 @@ python benchmarks/run.py
 
 This is version 0.1. Try it on a copy of your data first.
 
-- PostgreSQL only. It was tested with version 16.
+- PostgreSQL only. It was tested with versions 16, 17 and 19.
 - A big table needs a column of type `date`. Timestamp columns and partitioned tables are not supported yet.
 - Questions that show single rows, medians and percentiles always go to PostgreSQL.
 - Sums of `real`, `double precision`, and `numeric` columns without a size go to PostgreSQL too.
