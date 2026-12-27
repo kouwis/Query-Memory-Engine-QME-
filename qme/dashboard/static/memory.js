@@ -66,7 +66,7 @@ function table(all, summary, pick) {
       el("i", { class: "square", style: `background: ${s === summary ? "var(--ink)" : s.color}` }), capital(s.name))),
     el("td", { class: "right nowrap" }, megabytes(s.mb)),
     el("td", { class: "right nowrap" }, plural(Math.round(s.uses), "time")),
-    el("td", { class: "right nowrap" }, s.saves ? seconds(s.saves) : "not yet"),
+    el("td", { class: "right nowrap" }, s.uses && s.saves ? seconds(s.saves) : "not yet"),
     el("td", { class: "right nowrap muted" }, s.uses ? ago(s.idle_seconds) : "never"));
   const head = [["46%", "Summary", ""], ["12%", "Size", "right"], ["12%", "Used", "right"], ["14%", "Saves", "right"], ["16%", "Last used", "right"]];
   return el("section", { class: "card scroll", "aria-label": "All summaries" }, el("table", { class: "summaries", style: "min-width: 640px" },

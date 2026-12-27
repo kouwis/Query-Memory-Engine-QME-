@@ -21,7 +21,7 @@ class Settings:
     wrong_guesses: int = 3              # stop guessing after 3 wrong guesses in a row
 
     # ----- cleaner: keep the memory small
-    memory_mb: float = 200
+    memory_mb: float = None             # None: 30% of the size of the big tables, and at least 200 MB
     clean_at: float = 0.90              # start cleaning when the memory is 90% full
     clean_to: float = 0.70              # and stop when it is back at 70%
     max_age_days: float = 7             # a summary that nobody used for 7 days leaves

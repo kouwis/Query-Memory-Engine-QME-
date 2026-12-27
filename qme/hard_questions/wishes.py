@@ -8,6 +8,7 @@ class Wishes:
     def __init__(self, engine):
         self.engine, self.memory = engine, engine.memory
         self.refused = {}               # (table, columns) -> (why there is no summary for them, how slow the table was)
+        self.made_for = {}              # number of a summary -> the wishes it was made for
 
     def add(self, cover, sql):
         block = cover.block
@@ -26,16 +27,32 @@ class Wishes:
     # ---------- in a quiet moment
     def make_summaries(self):
         """Make empty summaries for the wishes. The table reader fills them later."""
-        wishes, made = self.memory.wishes(), []
+        wishes, made, new_mb = self.memory.wishes(), [], 0
         for table in dict.fromkeys(wish["table"] for wish in wishes):
             info = self.engine.table_by_key(table)
             if info is not None:
                 mine = [wish for wish in wishes if wish["table"] == table]
                 groups = self._put_together(info, self._worth_it(info, mine))
-                for group in sorted(groups, key=lambda g: -g["seconds"]):       # what saves most comes first
-                    made.append(self._make(info, group))
+                for group in sorted(groups, key=lambda g: -g["seconds"] / g["rows"]):       # what saves most comes first
+                    mb = max(0.001, self.memory.guess_mb(group["rows"], group["dims"], group["measures"]))
+                    if self.engine.cleaner.has_room(mb, group["seconds"], new_mb):
+                        made.append(self._make(info, group))
+                        new_mb += mb
+                    else:
+                        self._refuse(info.key, group["wishes"], mb)
             self.memory.forget_wishes(table)
         return made
+
+    def was_removed(self, summary, mb):
+        """The cleaner had no room for a summary that nobody has used yet. We do not make it again and again."""
+        wishes = self.made_for.pop(summary.id, [])
+        if summary.uses == 0:
+            self._refuse(summary.table, wishes, mb)
+
+    def _refuse(self, table, wishes, mb):
+        for dims, seconds in wishes:
+            self.refused[(table, dims)] = (f"no room for a summary of {mb:,.0f} MB, memory_mb is "
+                                           f"{self.engine.settings.memory_mb:,.0f}", seconds)
 
     def _worth_it(self, info, wishes):
         """The wishes that no summary can answer yet, and that would be much faster than the table."""
@@ -72,6 +89,7 @@ class Wishes:
         """Two wishes become one summary, when that one is not much bigger than the biggest of the two."""
         groups = []
         for wish in wishes:
+            wish["wishes"] = [(tuple(wish["dims"]), wish["seconds"])]
             wish["seconds"] = wish["seconds"] * wish["times"]
             wish["heads"] = "docs" in wish["measures"]
             wish["line_columns"] = set(wish["dims"]) & info.detail_columns if isinstance(info, JoinedTables) else None
@@ -93,7 +111,7 @@ class Wishes:
             return False
         group.update(dims=dims, day=day, rows=rows, measures=sorted(set(group["measures"]) | set(wish["measures"])),
                      heads=group["heads"] or wish["heads"], edges=group["edges"] or wish["edges"],
-                     seconds=group["seconds"] + wish["seconds"])
+                     seconds=group["seconds"] + wish["seconds"], wishes=group["wishes"] + wish["wishes"])
         return True
 
     def _make(self, info, group):
@@ -101,8 +119,9 @@ class Wishes:
             group["day"] = self._not_much_bigger(info, self._rows(info, group["dims"], True), group["rows"])
         dims = set(group["dims"]) | ({info.date} if group["day"] else set())
         with self.memory.lock:
-            summary = self.memory.new_summary(info, sorted(dims), group["measures"])
+            summary = self.memory.new_summary(info, sorted(dims), group["measures"], will_save=group["seconds"])
             self.memory.read_later(summary, self.engine.all_months(info))
+            self.made_for[summary.id] = group["wishes"]
         return summary
 
     def _rows(self, info, dims, day):

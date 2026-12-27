@@ -139,7 +139,7 @@ Pass any of them to `connect()`. The full list, with a line about each, is in [`
 
 | Setting | Default | What it does |
 |---|---|---|
-| `memory_mb` | 200 | how big the memory may become |
+| `memory_mb` | `None` | how big the memory may become. `None`: 30% of the size of your big tables, and at least 200 MB |
 | `memory_file` | `qme_memory.duckdb` | where it is stored. It is still there after a restart |
 | `extra_time` | 0.20 | a question may take 20% longer, so that more is remembered |
 | `least_extra_seconds` | 0.2 | a quick question may always take this much longer |
