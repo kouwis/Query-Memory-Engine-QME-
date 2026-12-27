@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.duckdb
+*.duckdb.wal
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+benchmarks/company_*.json
